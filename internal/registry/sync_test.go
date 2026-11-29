@@ -22,8 +22,8 @@ func TestRegistryHostOf(t *testing.T) {
 		"GHCR.IO/upper/case":                    "ghcr.io",
 	}
 	for ref, want := range cases {
-		if got := RegistryHostOf(ref); got != want {
-			t.Errorf("RegistryHostOf(%q) = %q, want %q", ref, got, want)
+		if got := registryHostOf(ref); got != want {
+			t.Errorf("registryHostOf(%q) = %q, want %q", ref, got, want)
 		}
 	}
 }

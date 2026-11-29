@@ -100,7 +100,7 @@ func TestServiceInstall_nativeSuccess(t *testing.T) {
 func TestServiceInstall_nativeRemoteAddr(t *testing.T) {
 	t.Parallel()
 	mock := autostartInstallMock(true)
-	// Remote hosts trigger OS/arch detection via ResolveHostInfo; mock must
+	// Remote hosts trigger OS/arch detection via resolveHostInfo; mock must
 	// answer the arch probe with a recognised value.
 	mock.RunFn = func(cmd string) (string, error) {
 		if strings.Contains(cmd, "uname -m") {

@@ -63,14 +63,14 @@ func groupRunnersByHost(runners []config.RunnerConfig) []hostGroup {
 	return groups
 }
 
-// resolveAndFilter runs ResolveHostInfo and returns the filtered runners.
+// resolveAndFilter runs resolveHostInfo and returns the filtered runners.
 // It is the common preamble to every orchestrator in this package; each
 // orchestrator then dispatches the per-runner work in its own way
 // (runPerHostParallel, a custom goroutine fan-out, a sequential loop, etc.).
 // Logs does not use this helper because it operates on a single resolved
 // runner instance rather than the broad FilterRunners result.
 func resolveAndFilter(w io.Writer, cfg *config.Config, filterHost, filterRepo string, nameArgs []string) ([]config.RunnerConfig, error) {
-	if err := ResolveHostInfo(w, cfg); err != nil {
+	if err := resolveHostInfo(w, cfg); err != nil {
 		return nil, err
 	}
 	return config.FilterRunners(cfg, filterHost, filterRepo, nameArgs), nil
@@ -480,7 +480,7 @@ func CollectStatus(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterH
 
 // Logs returns recent log lines for a runner instance or base name.
 func Logs(cfg *config.Config, mgr *runner.Manager, filterHost, target string) (string, error) {
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		return "", err
 	}
 	rc, err := cfg.FindRunnerForLogs(target, filterHost)

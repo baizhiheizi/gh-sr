@@ -22,10 +22,10 @@ func newHost(t *testing.T, mock *testutil.MockExecutor) *host.Host {
 func TestStoragePathOrDefault(t *testing.T) {
 	t.Parallel()
 
-	if got := StoragePathOrDefault("", "/def"); got != "/def" {
+	if got := storagePathOrDefault("", "/def"); got != "/def" {
 		t.Errorf("empty: got %q, want /def", got)
 	}
-	if got := StoragePathOrDefault("/cfg", "/def"); got != "/cfg" {
+	if got := storagePathOrDefault("/cfg", "/def"); got != "/cfg" {
 		t.Errorf("configured: got %q, want /cfg", got)
 	}
 }
@@ -33,7 +33,7 @@ func TestStoragePathOrDefault(t *testing.T) {
 func TestRemoteHome(t *testing.T) {
 	t.Parallel()
 
-	home, err := RemoteHome(newHost(t, &testutil.MockExecutor{Output: "/root\n"}))
+	home, err := remoteHome(newHost(t, &testutil.MockExecutor{Output: "/root\n"}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -41,10 +41,10 @@ func TestRemoteHome(t *testing.T) {
 		t.Errorf("got %q, want /root", home)
 	}
 
-	if _, err := RemoteHome(newHost(t, &testutil.MockExecutor{Output: "\n"})); err == nil {
+	if _, err := remoteHome(newHost(t, &testutil.MockExecutor{Output: "\n"})); err == nil {
 		t.Error("empty $HOME should error")
 	}
-	if _, err := RemoteHome(newHost(t, &testutil.MockExecutor{RunErr: io.EOF})); err == nil {
+	if _, err := remoteHome(newHost(t, &testutil.MockExecutor{RunErr: io.EOF})); err == nil {
 		t.Error("failed probe should error")
 	}
 }

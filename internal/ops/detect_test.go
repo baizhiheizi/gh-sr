@@ -75,7 +75,7 @@ func TestResolveHostInfo_NeedsDetectionShortCircuit(t *testing.T) {
 	)
 
 	var buf bytes.Buffer
-	if err := ResolveHostInfo(&buf, cfg); err != nil {
+	if err := resolveHostInfo(&buf, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := buf.Len(); got != 0 {
@@ -100,7 +100,7 @@ func TestResolveHostInfo_LocalHostsSkipped(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "", ""}, // remote, unresolved → probe
 	)
 
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := cfg.Hosts["local1"]; got.OS != "" || got.Arch != "" {
@@ -137,7 +137,7 @@ func TestResolveHostInfo_AlreadyResolvedHostsSkipped(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h_unresolved", "h2.example", "", ""},        // needs both
 	)
 
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := cfg.Hosts["h_unresolved"]; got.OS != "darwin" || got.Arch != "arm64" {
@@ -166,7 +166,7 @@ func TestResolveHostInfo_HappyPathSingleHost(t *testing.T) {
 	)
 
 	var buf bytes.Buffer
-	if err := ResolveHostInfo(&buf, cfg); err != nil {
+	if err := resolveHostInfo(&buf, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -213,7 +213,7 @@ func TestResolveHostInfo_PartialOSOnly(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "", "amd64"},
 	)
 
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := unameS.Load(); got != 1 {
@@ -254,7 +254,7 @@ func TestResolveHostInfo_PartialArchOnly(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "linux", ""},
 	)
 
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := unameM.Load(); got != 1 {
@@ -311,7 +311,7 @@ func TestResolveHostInfo_MultiHostConcurrent(t *testing.T) {
 	cfg := cfgWithHostsOrLocal(entries...)
 
 	done := make(chan error, 1)
-	go func() { done <- ResolveHostInfo(nil, cfg) }()
+	go func() { done <- resolveHostInfo(nil, cfg) }()
 
 	// All N host goroutines must enter the mock before any returns. Generous
 	// timeout for race-detector overhead under busy CI.
@@ -361,7 +361,7 @@ func TestResolveHostInfo_DetectOSError(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h_fail", "h_fail.example", "", ""},
 	)
 
-	err := ResolveHostInfo(nil, cfg)
+	err := resolveHostInfo(nil, cfg)
 	if err == nil || !errors.Is(err, sentinel) {
 		t.Fatalf("got %v; want wraps %v", err, sentinel)
 	}
@@ -407,7 +407,7 @@ func TestResolveHostInfo_DetectArchError(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "", ""},
 	)
 
-	err := ResolveHostInfo(nil, cfg)
+	err := resolveHostInfo(nil, cfg)
 	if err == nil || !errors.Is(err, sentinel) {
 		t.Fatalf("got %v; want wraps %v", err, sentinel)
 	}
@@ -440,7 +440,7 @@ func TestResolveHostInfo_ConnectError(t *testing.T) {
 		struct{ Name, Addr, OS, Arch string }{"h2", "h2.example", "", ""},
 	)
 
-	err := ResolveHostInfo(nil, cfg)
+	err := resolveHostInfo(nil, cfg)
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("got %v; want wraps %v", err, sentinel)
 	}
@@ -468,7 +468,7 @@ func TestResolveHostInfo_NilWriterSafe(t *testing.T) {
 	)
 
 	// Should not panic on nil w.
-	if err := ResolveHostInfo(nil, cfg); err != nil {
+	if err := resolveHostInfo(nil, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if got := cfg.Hosts["h1"]; got.OS != "linux" || got.Arch != "amd64" {
@@ -502,7 +502,7 @@ func TestResolveHostInfo_WriterSerialized(t *testing.T) {
 	cfg := cfgWithHostsOrLocal(entries...)
 
 	var buf bytes.Buffer
-	if err := ResolveHostInfo(&buf, cfg); err != nil {
+	if err := resolveHostInfo(&buf, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	out := buf.String()
@@ -544,7 +544,7 @@ func TestResolveHostInfo_ClosesHostConnection(t *testing.T) {
 		cfg := cfgWithHostsOrLocal(
 			struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "", ""},
 		)
-		if err := ResolveHostInfo(nil, cfg); err != nil {
+		if err := resolveHostInfo(nil, cfg); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		select {
@@ -572,7 +572,7 @@ func TestResolveHostInfo_ClosesHostConnection(t *testing.T) {
 		cfg := cfgWithHostsOrLocal(
 			struct{ Name, Addr, OS, Arch string }{"h1", "h1.example", "", ""},
 		)
-		if err := ResolveHostInfo(nil, cfg); err == nil {
+		if err := resolveHostInfo(nil, cfg); err == nil {
 			t.Fatal("expected error")
 		}
 		select {
@@ -605,7 +605,7 @@ func TestResolveHostInfo_ConfigMutationIsInPlace(t *testing.T) {
 	}
 	cfg := &config.Config{Hosts: hostsMap}
 
-	if err := ResolveHostInfo(io.Discard, cfg); err != nil {
+	if err := resolveHostInfo(io.Discard, cfg); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// Detected values must be visible through the caller's reference — this

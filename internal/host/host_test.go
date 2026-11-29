@@ -149,8 +149,8 @@ func TestIsLocal(t *testing.T) {
 		{"localhost", false},
 	}
 	for _, tc := range cases {
-		if got := IsLocal(tc.addr); got != tc.want {
-			t.Errorf("IsLocal(%q) = %v, want %v", tc.addr, got, tc.want)
+		if got := isLocal(tc.addr); got != tc.want {
+			t.Errorf("isLocal(%q) = %v, want %v", tc.addr, got, tc.want)
 		}
 	}
 }
@@ -163,8 +163,8 @@ func TestHost_ConnectLocal(t *testing.T) {
 	}
 	defer h.Close()
 
-	if _, ok := h.conn.(*LocalConnection); !ok {
-		t.Fatalf("expected *LocalConnection, got %T", h.conn)
+	if _, ok := h.conn.(*localConnection); !ok {
+		t.Fatalf("expected *localConnection, got %T", h.conn)
 	}
 
 	out, err := h.Run("echo works")

@@ -30,10 +30,10 @@ $SUDO systemctl is-active %s.service 2>/dev/null || echo inactive
 `, base))
 
 	case KindLaunchd:
-		return h.Run(launchdPrintScript(hostshell.PosixSingleQuote(LaunchdLabel(san))))
+		return h.Run(launchdPrintScript(hostshell.PosixSingleQuote(launchdLabel(san))))
 
 	case KindWindowsTask:
-		name := WindowsTaskName(san)
+		name := windowsTaskName(san)
 		return hostshell.ScheduledTaskState(h.RunShell, name)
 	}
 	return "", nil

@@ -16,7 +16,7 @@ func PrintStatusTable(statuses []runner.RunnerStatus) {
 	for i, s := range statuses {
 		rows[i] = runnerStatusCells(s)
 	}
-	PrintTable(os.Stdout, TablePrintOptions{
+	printTable(os.Stdout, tablePrintOptions{
 		Title:    "Runner Status",
 		EmptyMsg: "No runners found.",
 		Headers:  runnerStatusHeaders,
@@ -25,8 +25,8 @@ func PrintStatusTable(statuses []runner.RunnerStatus) {
 	})
 }
 
-// FormatConfig returns a styled, redacted snapshot of the resolved configuration (stable host order).
-func FormatConfig(cfg *config.Config) string {
+// formatConfig returns a styled, redacted snapshot of the resolved configuration (stable host order).
+func formatConfig(cfg *config.Config) string {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("Resolved Configuration"))
 	b.WriteString("\n")
@@ -98,7 +98,7 @@ func FormatConfig(cfg *config.Config) string {
 }
 
 func PrintConfig(cfg *config.Config) {
-	fmt.Print(FormatConfig(cfg))
+	fmt.Print(formatConfig(cfg))
 }
 
 func formatGitHubStatus(s runner.RunnerStatus) string {

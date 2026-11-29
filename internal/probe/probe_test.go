@@ -87,10 +87,10 @@ func TestDecodeIndexedMarkers(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("%q", tc.raw), func(t *testing.T) {
 			t.Parallel()
-			d, ok := Decode(tc.raw)
+			d, ok := decode(tc.raw)
 			if ok != tc.ok || d.Tag != tc.tag || d.Index != tc.index ||
 				d.Body != tc.body || d.Tail != tc.tail || d.HasTail != tc.hasTail || d.Raw != tc.raw {
-				t.Fatalf("Decode(%q) = (%+v, %v), want tag=%q index=%d body=%q tail=%q hasTail=%v ok=%v",
+				t.Fatalf("decode(%q) = (%+v, %v), want tag=%q index=%d body=%q tail=%q hasTail=%v ok=%v",
 					tc.raw, d, ok, tc.tag, tc.index, tc.body, tc.tail, tc.hasTail, tc.ok)
 			}
 		})
@@ -101,21 +101,21 @@ func TestDecodeFlatAndPayload(t *testing.T) {
 	t.Parallel()
 	// Flat tags with a pipe in the payload are NOT index markers; the adapter
 	// reads the payload from Body.
-	d, ok := Decode("S:running|image:1")
+	d, ok := decode("S:running|image:1")
 	if !ok || d.Tag != "S:" || d.Index != 0 || d.Body != "running|image:1" || d.HasTail {
 		t.Fatalf("flat tag decoded wrong: %+v ok=%v", d, ok)
 	}
-	d, ok = Decode("G:2: docker0    inet 172.17.0.1/16")
+	d, ok = decode("G:2: docker0    inet 172.17.0.1/16")
 	if !ok || d.Tag != "G:" || d.Index != 0 || d.Body != "2: docker0    inet 172.17.0.1/16" {
 		t.Fatalf("gateway line decoded wrong: %+v ok=%v", d, ok)
 	}
 	// CR trimming.
-	d, ok = Decode("K:1\r")
+	d, ok = decode("K:1\r")
 	if !ok || d.Raw != "K:1" || d.Body != "1" {
 		t.Fatalf("CR trim failed: %+v ok=%v", d, ok)
 	}
 	// Plain payload line.
-	d, ok = Decode("awmg-mcpg-stale")
+	d, ok = decode("awmg-mcpg-stale")
 	if ok || d.Raw != "awmg-mcpg-stale" || d.OK {
 		t.Fatalf("payload line should not be a marker: %+v ok=%v", d, ok)
 	}

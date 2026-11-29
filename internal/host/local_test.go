@@ -10,7 +10,7 @@ import (
 
 func TestLocalConnection_Run(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 
 	if runtime.GOOS == "windows" {
 		out, err := c.Run("Write-Output 'hello'")
@@ -33,7 +33,7 @@ func TestLocalConnection_Run(t *testing.T) {
 
 func TestLocalConnection_RunError(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 
 	_, err := c.Run("exit 1")
 	if err == nil {
@@ -43,7 +43,7 @@ func TestLocalConnection_RunError(t *testing.T) {
 
 func TestLocalConnection_Upload(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.txt")
@@ -68,20 +68,20 @@ func TestLocalConnection_Upload(t *testing.T) {
 
 func TestLocalConnection_Close(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 	if err := c.Close(); err != nil {
 		t.Fatalf("Close should be a no-op: %v", err)
 	}
 }
 
 // TestLocalConnection_Upload_errorPaths covers the three error-wrapping
-// branches in LocalConnection.Upload. These are the only branches in
+// branches in localConnection.Upload. These are the only branches in
 // the function that don't appear in the happy-path test above, and a
 // regression that drops any one of them would otherwise compile and
 // pass CI on Linux.
 func TestLocalConnection_Upload_sourceMissing(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "does-not-exist.txt")
 	dst := filepath.Join(dir, "dst.txt")
@@ -102,7 +102,7 @@ func TestLocalConnection_Upload_sourceMissing(t *testing.T) {
 // gone" failure mode without requiring filesystem permissions tricks.
 func TestLocalConnection_Upload_mkdirFailure(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 	dir := t.TempDir()
 	src := filepath.Join(dir, "src.txt")
 	if err := os.WriteFile(src, []byte("payload"), 0o644); err != nil {
@@ -132,7 +132,7 @@ func TestLocalConnection_Upload_mkdirFailure(t *testing.T) {
 // without re-running the command.
 func TestLocalConnection_Run_stderrInError(t *testing.T) {
 	t.Parallel()
-	c := NewLocalConnection()
+	c := newLocalConnection()
 
 	_, err := c.Run("echo to-stdout; echo to-stderr 1>&2; exit 1")
 	if err == nil {

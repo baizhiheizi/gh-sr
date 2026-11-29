@@ -251,7 +251,7 @@ func TestSetup_SetupHostErrorPropagates(t *testing.T) {
 }
 
 // TestSetup_SetupHostConnectError exercises the connect-error branch
-// inside setupHost itself (not the ResolveHostInfo probe path covered
+// inside setupHost itself (not the resolveHostInfo probe path covered
 // by TestSetup_ConnectError): resolveAndFilter succeeds because the host
 // is local, but the per-host connect call inside setupHost fails. The
 // orchestrator must propagate that error and NOT print the footer.

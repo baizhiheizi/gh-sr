@@ -91,7 +91,7 @@ func Detect(h *host.Host, instance string) (Kind, error) {
 		return KindNone, nil
 
 	case "darwin":
-		label := LaunchdLabel(san)
+		label := launchdLabel(san)
 		check := fmt.Sprintf(`test -f "$HOME/Library/LaunchAgents/%s" && echo yes || true`, label+".plist")
 		out, err := h.Run(check)
 		if err != nil {
@@ -103,7 +103,7 @@ func Detect(h *host.Host, instance string) (Kind, error) {
 		return KindNone, nil
 
 	case "windows":
-		name := WindowsTaskName(san)
+		name := windowsTaskName(san)
 		exists, err := hostshell.ScheduledTaskExists(h.RunShell, name)
 		if err != nil {
 			return KindNone, err
@@ -152,7 +152,7 @@ func Install(h *host.Host, instance string, opts InstallOpts) error {
 }
 
 func installSystemdUser(h *host.Host, san, home, absRunnerDir string) error {
-	unit := SystemdUserUnit(san, absRunnerDir)
+	unit := systemdUserUnit(san, absRunnerDir)
 	base := ServiceBasename(san)
 	fullUnitPath := home + "/.config/systemd/user/" + base + ".service"
 
@@ -184,7 +184,7 @@ func installSystemdSystem(h *host.Host, san, home, absRunnerDir string) error {
 		return fmt.Errorf("id -un/-gn: expected 2 lines, got %d", len(whoLines))
 	}
 	user, group := strings.TrimSpace(whoLines[0]), strings.TrimSpace(whoLines[1])
-	unit := SystemdSystemUnit(san, absRunnerDir, user, group)
+	unit := systemdSystemUnit(san, absRunnerDir, user, group)
 	base := ServiceBasename(san)
 	sysPath := "/etc/systemd/system/" + base + ".service"
 
@@ -202,8 +202,8 @@ func installSystemdSystem(h *host.Host, san, home, absRunnerDir string) error {
 }
 
 func installLaunchd(h *host.Host, san, absRunnerDir, home string) error {
-	plist := LaunchdPlist(san, absRunnerDir)
-	label := LaunchdLabel(san)
+	plist := launchdPlist(san, absRunnerDir)
+	label := launchdLabel(san)
 	plistName := label + ".plist"
 	plistPath := home + "/Library/LaunchAgents/" + plistName
 
@@ -223,7 +223,7 @@ func installLaunchd(h *host.Host, san, absRunnerDir, home string) error {
 }
 
 func installWindowsTask(h *host.Host, san, absRunnerDir string) error {
-	taskName := WindowsTaskName(san)
+	taskName := windowsTaskName(san)
 	// Use cmd.exe directly (no PowerShell profile) and S4U logon type so the
 	// process runs in Session 0 (non-interactive, no visible console window).
 	ps := fmt.Sprintf(`

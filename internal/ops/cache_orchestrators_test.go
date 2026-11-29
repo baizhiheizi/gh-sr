@@ -103,7 +103,7 @@ func removeOKMock() *testutil.MockExecutor {
 
 // enabledCacheConfig returns a *config.Config with cache explicitly enabled
 // and the minimum shape for cacheSettings(cfg) to produce a non-nil
-// *cache.Settings. The cfg hosts are local-only so ResolveHostInfo short-
+// *cache.Settings. The cfg hosts are local-only so resolveHostInfo short-
 // circuits without touching SSH.
 func enabledCacheConfig(hosts ...string) *config.Config {
 	enabled := true

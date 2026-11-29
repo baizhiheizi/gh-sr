@@ -17,7 +17,7 @@ type Host struct {
 	connMu sync.Mutex
 }
 
-func IsLocal(addr string) bool {
+func isLocal(addr string) bool {
 	return config.IsLocalAddr(addr)
 }
 
@@ -35,12 +35,12 @@ func (h *Host) Connect() error {
 	if h.conn != nil {
 		return nil
 	}
-	if IsLocal(h.Addr) {
-		h.conn = NewLocalConnection()
+	if isLocal(h.Addr) {
+		h.conn = newLocalConnection()
 		return nil
 	}
 	user, addr := parseAddr(h.Addr)
-	conn, err := NewConnection(user, addr)
+	conn, err := newConnection(user, addr)
 	if err != nil {
 		return fmt.Errorf("connecting to %s (%s): %w", h.Name, h.Addr, err)
 	}
@@ -140,7 +140,7 @@ func (h *Host) windowsPowerShellExe() string {
 }
 
 func (h *Host) wrapCommand(cmd string) string {
-	if h.OS == "windows" && !IsLocal(h.Addr) {
+	if h.OS == "windows" && !isLocal(h.Addr) {
 		enc := encodePowerShellScript(cmd)
 		exe := h.windowsPowerShellExe()
 		return fmt.Sprintf("%s -NoProfile -NonInteractive -EncodedCommand %s", exe, enc)
@@ -194,7 +194,7 @@ func (h *Host) TempDirPS() string {
 
 // SSHUser returns the SSH login from Addr when it uses user@host form; otherwise "" (e.g. local, bare hostname).
 func (h *Host) SSHUser() string {
-	if IsLocal(h.Addr) {
+	if isLocal(h.Addr) {
 		return ""
 	}
 	u, _ := parseAddr(h.Addr)

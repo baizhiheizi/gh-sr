@@ -88,7 +88,7 @@ func hostKeyAlgosForDial(path, addr string) []string {
 }
 
 // splitDialTarget splits a dial address into hostname and port, defaulting
-// port 22 (mirroring the ":22" append in NewConnection).
+// port 22 (mirroring the ":22" append in newConnection).
 func splitDialTarget(addr string) (hostname, port string) {
 	if host, p, err := net.SplitHostPort(addr); err == nil {
 		return host, p

@@ -78,7 +78,7 @@ $SUDO systemctl %s %s.service
 // of the gui/user domains without touching the plist, and uninstall boots it
 // out and removes the plist via LaunchdBootoutScript.
 func dispatchLaunchdAction(h *host.Host, san, action string) error {
-	label := LaunchdLabel(san)
+	label := launchdLabel(san)
 	switch action {
 	case actionStart:
 		home, err := remoteHome(h)
@@ -104,7 +104,7 @@ func dispatchLaunchdAction(h *host.Host, san, action string) error {
 // PowerShell cmdlets. Stop and uninstall are best-effort (SilentlyContinue)
 // so a missing task does not fail the caller.
 func dispatchWindowsTaskAction(h *host.Host, san, action string) error {
-	name := WindowsTaskName(san)
+	name := windowsTaskName(san)
 	var ps string
 	switch action {
 	case actionStart:

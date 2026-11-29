@@ -21,7 +21,7 @@ on:
       steps: []`
 	t.Run("rootless lock.yml yields no findings", func(t *testing.T) {
 		t.Parallel()
-		if got := AnalyzeLockWorkflow("ci.lock.yml", rootlessLock); len(got) != 0 {
+		if got := analyzeLockWorkflow("ci.lock.yml", rootlessLock); len(got) != 0 {
 			t.Errorf("rootless-era lock.yml must yield no findings, got %#v", got)
 		}
 	})
@@ -29,7 +29,7 @@ on:
 	t.Run("sudo -E awf marker fails", func(t *testing.T) {
 		t.Parallel()
 		c := strings.Replace(rootlessLock, "steps: []", "run: sudo -E awf --input-file /tmp/in", 1)
-		got := AnalyzeLockWorkflow("ci.lock.yml", c)
+		got := analyzeLockWorkflow("ci.lock.yml", c)
 		if len(got) != 1 || got[0].Sev != sevFail {
 			t.Fatalf("expected exactly one FAIL, got %#v", got)
 		}
@@ -44,7 +44,7 @@ on:
 	t.Run("docker-sudo-iptables profile marker fails", func(t *testing.T) {
 		t.Parallel()
 		c := strings.Replace(rootlessLock, "steps: []", "sandbox: docker-sudo-iptables", 1)
-		got := AnalyzeLockWorkflow("ci.lock.yml", c)
+		got := analyzeLockWorkflow("ci.lock.yml", c)
 		if len(got) != 1 || got[0].Sev != sevFail {
 			t.Fatalf("expected exactly one FAIL, got %#v", got)
 		}
@@ -58,7 +58,7 @@ on:
 		// The retired gateway layout ran the mcpg image on --network host.
 		c := strings.Replace(rootlessLock, "steps: []",
 			"docker run --network host ghcr.io/github/gh-aw-mcpg:latest", 1)
-		got := AnalyzeLockWorkflow("ci.lock.yml", c)
+		got := analyzeLockWorkflow("ci.lock.yml", c)
 		if len(got) != 1 || got[0].Sev != sevFail {
 			t.Fatalf("expected exactly one FAIL, got %#v", got)
 		}
@@ -71,7 +71,7 @@ on:
 		t.Parallel()
 		c := strings.Replace(rootlessLock, "steps: []",
 			"docker run --network bridge ghcr.io/github/gh-aw-mcpg:latest", 1)
-		if got := AnalyzeLockWorkflow("ci.lock.yml", c); len(got) != 0 {
+		if got := analyzeLockWorkflow("ci.lock.yml", c); len(got) != 0 {
 			t.Errorf("bridge-network gateway is the rootless layout, got %#v", got)
 		}
 	})
@@ -79,7 +79,7 @@ on:
 	t.Run("old compiler_version warns", func(t *testing.T) {
 		t.Parallel()
 		c := strings.Replace(rootlessLock, "compiler_version: v0.88.2", "compiler_version: 0.83.1", 1)
-		got := AnalyzeLockWorkflow("ci.lock.yml", c)
+		got := analyzeLockWorkflow("ci.lock.yml", c)
 		if len(got) != 1 || got[0].Sev != sevWarn {
 			t.Fatalf("expected exactly one WARN, got %#v", got)
 		}
@@ -92,7 +92,7 @@ on:
 		t.Parallel()
 		c := strings.Replace(rootlessLock, "steps: []", "run: sudo -E awf --version", 1)
 		c = strings.Replace(c, "compiler_version: v0.88.2", "compiler_version: 0.85.0", 1)
-		got := AnalyzeLockWorkflow("ci.lock.yml", c)
+		got := analyzeLockWorkflow("ci.lock.yml", c)
 		if len(got) != 2 {
 			t.Fatalf("expected FAIL + WARN, got %#v", got)
 		}

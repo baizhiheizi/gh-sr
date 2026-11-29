@@ -6,9 +6,9 @@ import (
 	"strings"
 )
 
-// ApplyEnvFile reads a dotenv-style file and sets os environment variables for each KEY=value line.
+// applyEnvFile reads a dotenv-style file and sets os environment variables for each KEY=value line.
 // If the file does not exist, it returns nil. Lines starting with # and empty lines are ignored.
-func ApplyEnvFile(path string) error {
+func applyEnvFile(path string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {

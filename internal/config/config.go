@@ -826,8 +826,8 @@ func (rc *RunnerConfig) DisplayTarget() string {
 	return target
 }
 
-// DefaultLabels generates standard GitHub Actions labels based on host OS and arch.
-func DefaultLabels(hostOS, arch string) []string {
+// defaultLabels generates standard GitHub Actions labels based on host OS and arch.
+func defaultLabels(hostOS, arch string) []string {
 	labels := []string{"self-hosted"}
 
 	osLabel := ""
@@ -862,7 +862,7 @@ func (rc *RunnerConfig) effectiveLabelsCore(hostOS, arch string) []string {
 	if len(rc.Labels) > 0 {
 		labels = append([]string(nil), rc.Labels...)
 	} else {
-		labels = DefaultLabels(hostOS, arch)
+		labels = defaultLabels(hostOS, arch)
 	}
 	if rc.IsAgentic() && !hasLabel(labels, "agentic") {
 		labels = append(labels, "agentic")
@@ -878,7 +878,7 @@ func (rc *RunnerConfig) EffectiveLabels(hostOS, arch string) []string {
 // EffectiveLabelsForInstance returns the runner's labels for instance instanceIndex (0-based).
 //
 // Every instance registers the core labels — the configured ones, or
-// DefaultLabels when unset, plus `agentic` for agentic runners — so existing
+// defaultLabels when unset, plus `agentic` for agentic runners — so existing
 // `runs-on:` selectors keep matching unchanged. When Count > 1 it ALSO
 // registers a per-instance alias `<label>-<N>` for every core label (N =
 // instanceIndex+1, matching the 1-based InstanceNames numbering): a pool
@@ -911,7 +911,7 @@ func (rc *RunnerConfig) EffectiveLabelsForInstance(hostOS, arch string, instance
 }
 
 // CoreLabels returns the effective core label set: the configured labels, or
-// DefaultLabels(hostOS, arch) when unset, plus `agentic` appended when the
+// defaultLabels(hostOS, arch) when unset, plus `agentic` appended when the
 // runner is agentic. Every instance registers exactly these (see
 // EffectiveLabelsForInstance). Callers that render labels for EVERY instance
 // of a pool — Manager.Status on its per-tick refresh — call CoreLabels once

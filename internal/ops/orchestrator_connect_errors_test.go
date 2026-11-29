@@ -10,16 +10,16 @@ import (
 	"github.com/an-lee/gh-sr/internal/runner"
 )
 
-// The tests in this file cover the `resolveAndFilter → ResolveHostInfo →
+// The tests in this file cover the `resolveAndFilter → resolveHostInfo →
 // connectHostFn` error branch in orchestrators that previously did not have a
 // ConnectError test. The branch runs when a non-local host is missing
-// pre-resolved OS/arch (so ResolveHostInfo probes it via connectHostFn) and
+// pre-resolved OS/arch (so resolveHostInfo probes it via connectHostFn) and
 // the probe fails. Each test mirrors the proven pattern in
 // orchestrators_test.go (TestSetup_ConnectError, TestUpdate_ConnectError):
 //
 //   - Install a connectHostFn that always returns a sentinel error.
 //   - Provide a config whose only host is non-local AND missing OS/arch
-//     (triggers ResolveHostInfo probe).
+//     (triggers resolveHostInfo probe).
 //   - Provide at least one runner so the orchestrator reaches the
 //     resolveAndFilter call instead of bailing on the empty-filter branch.
 //   - Assert the orchestrator surfaces the sentinel wrapped via fmt.Errorf.
@@ -42,7 +42,7 @@ func TestDown_ConnectError(t *testing.T) {
 
 	mgr := &runner.Manager{}
 	cfg := &config.Config{Hosts: map[string]config.HostConfig{
-		// Non-local AND missing OS/arch → triggers ResolveHostInfo probe.
+		// Non-local AND missing OS/arch → triggers resolveHostInfo probe.
 		"h1": {Addr: "user@10.0.0.1"},
 	}}
 	cfg.Runners = []config.RunnerConfig{
@@ -68,7 +68,7 @@ func TestRestart_ConnectError(t *testing.T) {
 
 	mgr := &runner.Manager{}
 	cfg := &config.Config{Hosts: map[string]config.HostConfig{
-		// Non-local AND missing OS/arch → triggers ResolveHostInfo probe.
+		// Non-local AND missing OS/arch → triggers resolveHostInfo probe.
 		"h1": {Addr: "user@10.0.0.1"},
 	}}
 	cfg.Runners = []config.RunnerConfig{
@@ -97,7 +97,7 @@ func TestRebuildImage_ConnectError(t *testing.T) {
 
 	mgr := &runner.Manager{}
 	cfg := &config.Config{Hosts: map[string]config.HostConfig{
-		// Non-local AND missing OS/arch → triggers ResolveHostInfo probe.
+		// Non-local AND missing OS/arch → triggers resolveHostInfo probe.
 		"h1": {Addr: "user@10.0.0.1"},
 	}}
 	cfg.Runners = []config.RunnerConfig{
@@ -109,7 +109,7 @@ func TestRebuildImage_ConnectError(t *testing.T) {
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("got %v; want %v", err, sentinel)
 	}
-	// ResolveHostInfo prints its own "Detecting ..." line BEFORE calling
+	// resolveHostInfo prints its own "Detecting ..." line BEFORE calling
 	// connectHostFn, so the detection banner is expected output even on
 	// failure. What MUST NOT appear is any post-probe output: no
 	// "Skipping" line and no "No container-mode runners" line — either

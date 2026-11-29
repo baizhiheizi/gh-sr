@@ -222,14 +222,14 @@ func TestDefaultLabels(t *testing.T) {
 		{"windows", "amd64", []string{"self-hosted", "Windows", "X64"}},
 	}
 	for _, tc := range cases {
-		got := DefaultLabels(tc.os, tc.arch)
+		got := defaultLabels(tc.os, tc.arch)
 		if len(got) != len(tc.want) {
-			t.Errorf("DefaultLabels(%s,%s): got %v want %v", tc.os, tc.arch, got, tc.want)
+			t.Errorf("defaultLabels(%s,%s): got %v want %v", tc.os, tc.arch, got, tc.want)
 			continue
 		}
 		for i := range tc.want {
 			if got[i] != tc.want[i] {
-				t.Errorf("DefaultLabels(%s,%s)[%d]: got %q want %q", tc.os, tc.arch, i, got[i], tc.want[i])
+				t.Errorf("defaultLabels(%s,%s)[%d]: got %q want %q", tc.os, tc.arch, i, got[i], tc.want[i])
 			}
 		}
 	}
@@ -589,7 +589,7 @@ BAZ="quoted"
 	}
 	t.Setenv("FOO", "")
 	t.Setenv("BAZ", "")
-	if err := ApplyEnvFile(path); err != nil {
+	if err := applyEnvFile(path); err != nil {
 		t.Fatal(err)
 	}
 	if os.Getenv("FOO") != "bar" {
@@ -602,7 +602,7 @@ BAZ="quoted"
 
 func TestApplyEnvFile_missing(t *testing.T) {
 	t.Parallel()
-	if err := ApplyEnvFile(filepath.Join(t.TempDir(), "nope")); err != nil {
+	if err := applyEnvFile(filepath.Join(t.TempDir(), "nope")); err != nil {
 		t.Fatal(err)
 	}
 }

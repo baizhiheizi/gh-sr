@@ -6,8 +6,8 @@ import (
 	"runtime"
 )
 
-// Preferred returns VISUAL, then EDITOR, then a platform default.
-func Preferred() string {
+// preferred returns VISUAL, then EDITOR, then a platform default.
+func preferred() string {
 	if v := os.Getenv("VISUAL"); v != "" {
 		return v
 	}
@@ -22,7 +22,7 @@ func Preferred() string {
 
 // Command returns an exec.Cmd to open path in the preferred editor (stdin/stdout/stderr unset).
 func Command(path string) *exec.Cmd {
-	return exec.Command(Preferred(), path)
+	return exec.Command(preferred(), path)
 }
 
 // Open launches the preferred editor with path, attached to the terminal.

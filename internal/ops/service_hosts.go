@@ -16,7 +16,7 @@ import (
 // (these services are Linux/Docker workloads), optionally narrowed by --host.
 // workload names the service in the skip note, e.g. "the cache server".
 func serviceTargets(w io.Writer, cfg *config.Config, filterHost, workload string) ([]string, error) {
-	if err := ResolveHostInfo(w, cfg); err != nil {
+	if err := resolveHostInfo(w, cfg); err != nil {
 		return nil, err
 	}
 	var hosts []string

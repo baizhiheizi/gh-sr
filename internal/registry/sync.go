@@ -154,7 +154,7 @@ func (s *Settings) mirrorForRef(ref string) int {
 	if s == nil {
 		return -1
 	}
-	regHost := normalizeRegistryHost(RegistryHostOf(ref))
+	regHost := normalizeRegistryHost(registryHostOf(ref))
 	for i, m := range s.Mirrors {
 		up := m.Upstream
 		if i == 0 && up == "" {
@@ -173,12 +173,12 @@ func (s *Settings) mirrorForRef(ref string) int {
 	return -1
 }
 
-// RegistryHostOf extracts the registry host from an image reference: the
+// registryHostOf extracts the registry host from an image reference: the
 // first path segment when it looks like a host (contains '.' or ':' or is
 // "localhost"), else "docker.io" (the implicit default registry). A
 // slash-less reference ("postgres:16") has no registry part at all — the ':'
 // there is the tag separator.
-func RegistryHostOf(ref string) string {
+func registryHostOf(ref string) string {
 	i := strings.Index(ref, "/")
 	if i <= 0 {
 		return "docker.io"
