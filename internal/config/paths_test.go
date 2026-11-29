@@ -24,7 +24,7 @@ func TestUserRunnersPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 
-	got, err := UserRunnersPath()
+	got, err := userRunnersPath()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestPaths_emptyHome(t *testing.T) {
 	if _, err := EnvFilePath(); err == nil {
 		t.Error("EnvFilePath: expected error when HOME is empty")
 	}
-	if _, err := UserRunnersPath(); err == nil {
-		t.Error("UserRunnersPath: expected error when HOME is empty")
+	if _, err := userRunnersPath(); err == nil {
+		t.Error("userRunnersPath: expected error when HOME is empty")
 	}
 	if err := BootstrapEnv(); err == nil {
 		t.Error("BootstrapEnv: expected error when HOME is empty")

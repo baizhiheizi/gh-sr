@@ -27,7 +27,7 @@ func TestEnsureEnvFile_createsMissingFile(t *testing.T) {
 		t.Fatalf("env file not created: %v", err)
 	}
 	if info.Size() == 0 {
-		t.Errorf("env file is empty; should contain EnvFileTemplate")
+		t.Errorf("env file is empty; should contain envFileTemplate")
 	}
 	// Permissions: 0o600 (owner read/write only).
 	if perm := info.Mode().Perm(); perm != 0o600 {

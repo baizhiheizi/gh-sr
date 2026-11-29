@@ -202,12 +202,12 @@ func TestFormatConfig_containsHostsAndRunners(t *testing.T) {
 			{Name: "r1", Repo: "o/r", Host: "h1", Count: 1, Labels: []string{"self-hosted"}},
 		},
 	}
-	out := FormatConfig(cfg)
+	out := formatConfig(cfg)
 	if !strings.Contains(out, "h1") || !strings.Contains(out, "r1") || !strings.Contains(out, "target=o/r") {
-		t.Fatalf("unexpected FormatConfig output:\n%s", out)
+		t.Fatalf("unexpected formatConfig output:\n%s", out)
 	}
 	if strings.Contains(out, "github_pat_") {
-		t.Fatal("FormatConfig should not echo raw tokens")
+		t.Fatal("formatConfig should not echo raw tokens")
 	}
 	if !strings.Contains(out, "Token:") || (!strings.Contains(out, "(from gh CLI)") && !strings.Contains(out, "(none)")) {
 		t.Fatalf("expected Token line with gh or none, got:\n%s", out)
@@ -226,7 +226,7 @@ func TestFormatConfigShowsEffectiveRunnerMode(t *testing.T) {
 		},
 	}
 
-	out := FormatConfig(cfg)
+	out := formatConfig(cfg)
 	if !strings.Contains(out, "native  target=o/native  host=h1  count=0  mode=native") {
 		t.Fatalf("expected native runner to show native mode, got:\n%s", out)
 	}
@@ -245,7 +245,7 @@ func TestFormatConfig_orgRunnerDisplayTarget(t *testing.T) {
 			{Name: "org-ci", Org: "my-org", Group: "ci-pool", Host: "h1", Count: 2},
 		},
 	}
-	out := FormatConfig(cfg)
+	out := formatConfig(cfg)
 	if !strings.Contains(out, "target=org:my-org group=ci-pool") {
 		t.Fatalf("expected org display target with group, got:\n%s", out)
 	}
@@ -269,7 +269,7 @@ func TestNonTTYHint_nonempty(t *testing.T) {
 }
 
 // TestPrintConfig_writesToStdout verifies the fmt.Print wrapper around
-// FormatConfig actually emits the same content FormatConfig produces.
+// formatConfig actually emits the same content formatConfig produces.
 // Without this, a future change could route PrintConfig to a different
 // writer (or no-op) without any signal at the call site.
 func TestPrintConfig_writesToStdout(t *testing.T) {
@@ -283,9 +283,9 @@ func TestPrintConfig_writesToStdout(t *testing.T) {
 		},
 	}
 	got := captureStdout(t, func() { PrintConfig(cfg) })
-	want := FormatConfig(cfg)
+	want := formatConfig(cfg)
 	if got != want {
-		t.Errorf("PrintConfig output does not match FormatConfig:\n---PrintConfig---\n%s\n---FormatConfig---\n%s", got, want)
+		t.Errorf("PrintConfig output does not match formatConfig:\n---PrintConfig---\n%s\n---formatConfig---\n%s", got, want)
 	}
 	if !strings.Contains(got, "r1") {
 		t.Errorf("PrintConfig output missing runner name: %q", got)
@@ -293,9 +293,9 @@ func TestPrintConfig_writesToStdout(t *testing.T) {
 }
 
 // TestPrintStatusTable_rendersHeaderAndRows verifies the os.Stdout-bound
-// wrapper around the runner-status PrintTable call. The entry-point
+// wrapper around the runner-status printTable call. The entry-point
 // directly writes to stdout, so we capture it and assert the same
-// header/row material PrintTable would emit. Empty-input path is
+// header/row material printTable would emit. Empty-input path is
 // covered separately so a regression there is flagged distinctly.
 func TestPrintStatusTable_rendersHeaderAndRows(t *testing.T) {
 	// No t.Parallel(): captureStdout mutates package-global os.Stdout.
@@ -313,7 +313,7 @@ func TestPrintStatusTable_rendersHeaderAndRows(t *testing.T) {
 
 // TestPrintStatusTable_emptyInput verifies the empty branch of the
 // status-table helper emits the configured EmptyMsg rather than an empty
-// stdout. The PrintTable empty path is called identically — this just
+// stdout. The printTable empty path is called identically — this just
 // guards against a regression that mangles the EmptyMsg translation in
 // the entry-point wrapper.
 func TestPrintStatusTable_emptyInput(t *testing.T) {

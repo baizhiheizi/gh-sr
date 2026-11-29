@@ -91,9 +91,9 @@ func (s Settings) EffectivePort() int {
 	return s.port()
 }
 
-// WithTrailingSlash guarantees the single trailing slash the actions runner
+// withTrailingSlash guarantees the single trailing slash the actions runner
 // expects on an ACTIONS_RESULTS_URL-style base URL.
-func WithTrailingSlash(u string) string {
+func withTrailingSlash(u string) string {
 	return strings.TrimRight(u, "/") + "/"
 }
 
@@ -122,7 +122,7 @@ func (s Settings) runnerURL(gatewayIP string) string {
 	if u == "" {
 		return ""
 	}
-	return WithTrailingSlash(u)
+	return withTrailingSlash(u)
 }
 
 // localURL is the cache API base as seen from the host itself: an explicit

@@ -95,7 +95,7 @@ func ServiceStatus(w io.Writer, cfg *config.Config, filterHost, filterRepo strin
 // ServiceCleanup removes orphan runner services and directories on each host that are
 // not listed in runners.yml (typical after rename or manual config edits).
 func ServiceCleanup(w io.Writer, cfg *config.Config, filterHost string, dryRun bool) error {
-	if err := ResolveHostInfo(w, cfg); err != nil {
+	if err := resolveHostInfo(w, cfg); err != nil {
 		return err
 	}
 	names := sortedHostNames(cfg, filterHost)

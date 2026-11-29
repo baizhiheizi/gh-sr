@@ -7,7 +7,7 @@ import (
 
 func TestSystemdUserUnit(t *testing.T) {
 	t.Parallel()
-	u := SystemdUserUnit("ci-1", "/home/u/.gh-sr/runners/ci-1")
+	u := systemdUserUnit("ci-1", "/home/u/.gh-sr/runners/ci-1")
 	if !strings.Contains(u, "WorkingDirectory=/home/u/.gh-sr/runners/ci-1") {
 		t.Fatal("missing WorkingDirectory")
 	}
@@ -30,7 +30,7 @@ func TestSystemdUserUnit(t *testing.T) {
 
 func TestSystemdSystemUnit(t *testing.T) {
 	t.Parallel()
-	u := SystemdSystemUnit("ci-1", "/home/u/.gh-sr/runners/ci-1", "u", "u")
+	u := systemdSystemUnit("ci-1", "/home/u/.gh-sr/runners/ci-1", "u", "u")
 	if !strings.Contains(u, "User=u") || !strings.Contains(u, "Group=u") {
 		t.Fatal("missing User/Group")
 	}
@@ -41,7 +41,7 @@ func TestSystemdSystemUnit(t *testing.T) {
 
 func TestLaunchdPlist(t *testing.T) {
 	t.Parallel()
-	p := LaunchdPlist("ci-1", "/Users/u/.gh-sr/runners/ci-1")
+	p := launchdPlist("ci-1", "/Users/u/.gh-sr/runners/ci-1")
 	if !strings.Contains(p, "com.github.ghsr.runner.ci-1") {
 		t.Fatal("missing label")
 	}
@@ -55,7 +55,7 @@ func TestLaunchdPlist(t *testing.T) {
 
 func TestWindowsTaskName(t *testing.T) {
 	t.Parallel()
-	if WindowsTaskName("ci-1") != "ghsr-runner-ci-1" {
-		t.Fatal(WindowsTaskName("ci-1"))
+	if windowsTaskName("ci-1") != "ghsr-runner-ci-1" {
+		t.Fatal(windowsTaskName("ci-1"))
 	}
 }

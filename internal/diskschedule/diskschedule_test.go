@@ -130,18 +130,18 @@ func TestDetect(t *testing.T) {
 				return tc.psOut, tc.psErr
 			}
 
-			got, err := Detect()
+			got, err := detect()
 			if tc.wantErr {
 				if err == nil {
-					t.Fatalf("Detect() = (%q, nil); want error", got)
+					t.Fatalf("detect() = (%q, nil); want error", got)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("Detect(): unexpected error %v", err)
+				t.Fatalf("detect(): unexpected error %v", err)
 			}
 			if got != tc.want {
-				t.Fatalf("Detect() = %q; want %q", got, tc.want)
+				t.Fatalf("detect() = %q; want %q", got, tc.want)
 			}
 		})
 	}

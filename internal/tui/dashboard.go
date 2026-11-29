@@ -579,7 +579,7 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 			m.panel = panelConfirmCleanup
 			m.menuCursor = 0
 		case 3:
-			m.setScroll("Configuration", FormatConfig(m.cfg))
+			m.setScroll("Configuration", formatConfig(m.cfg))
 		case 4:
 			m.panel = panelMain
 			m.busy = true

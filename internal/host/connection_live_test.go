@@ -16,13 +16,13 @@ import (
 	"github.com/an-lee/gh-sr/internal/testutil"
 )
 
-// dialTestServer calls NewConnection against the in-process server and fails
+// dialTestServer calls newConnection against the in-process server and fails
 // the test if the dial does not succeed.
-func dialTestServer(t *testing.T, s *testutil.SSHServer) *Connection {
+func dialTestServer(t *testing.T, s *testutil.SSHServer) *connection {
 	t.Helper()
-	conn, err := NewConnection("root", s.Addr())
+	conn, err := newConnection("root", s.Addr())
 	if err != nil {
-		t.Fatalf("NewConnection(%s): %v", s.Addr(), err)
+		t.Fatalf("newConnection(%s): %v", s.Addr(), err)
 	}
 	t.Cleanup(func() { conn.Close() })
 	return conn
@@ -52,9 +52,9 @@ func TestNewConnectionDial(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts"), []byte(line+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		conn, err := NewConnection("root", srv.Addr())
+		conn, err := newConnection("root", srv.Addr())
 		if err != nil {
-			t.Fatalf("NewConnection with pinned matching host key: %v", err)
+			t.Fatalf("newConnection with pinned matching host key: %v", err)
 		}
 		if err := conn.Close(); err != nil {
 			t.Fatalf("Close() = %v, want nil", err)
@@ -82,9 +82,9 @@ func TestNewConnectionDial(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts"), []byte(line+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err = NewConnection("root", srv.Addr())
+		_, err = newConnection("root", srv.Addr())
 		if err == nil {
-			t.Fatal("NewConnection with mismatched pin = nil error, want dial failure")
+			t.Fatal("newConnection with mismatched pin = nil error, want dial failure")
 		}
 		msg := err.Error()
 		host, _, _ := net.SplitHostPort(srv.Addr())
@@ -118,9 +118,9 @@ func TestNewConnectionDial(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(khDir, "known_hosts"), []byte(line+"\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		_, err = NewConnection("root", srv.Addr())
+		_, err = newConnection("root", srv.Addr())
 		if err == nil {
-			t.Fatal("NewConnection with unpinned host = nil error, want dial failure")
+			t.Fatal("newConnection with unpinned host = nil error, want dial failure")
 		}
 		msg := err.Error()
 		if !strings.Contains(msg, "SSH dial root@"+srv.Addr()) {
@@ -140,9 +140,9 @@ func TestNewConnectionDial(t *testing.T) {
 		}
 		addr := ln.Addr().String()
 		ln.Close()
-		_, err = NewConnection("root", addr)
+		_, err = newConnection("root", addr)
 		if err == nil {
-			t.Fatal("NewConnection to closed port = nil error, want dial failure")
+			t.Fatal("newConnection to closed port = nil error, want dial failure")
 		}
 		msg := err.Error()
 		if !strings.Contains(msg, "SSH dial root@"+addr) {
@@ -301,8 +301,8 @@ func TestConnectionUpload(t *testing.T) {
 }
 
 func TestConnectionCloseWithoutClient(t *testing.T) {
-	if err := (&Connection{}).Close(); err != nil {
-		t.Fatalf("Close() on zero-value Connection = %v, want nil", err)
+	if err := (&connection{}).Close(); err != nil {
+		t.Fatalf("Close() on zero-value connection = %v, want nil", err)
 	}
 }
 
@@ -354,7 +354,7 @@ func TestHostConnect(t *testing.T) {
 		if err == nil {
 			t.Fatal("Run on unreachable host = nil error, want connect failure")
 		}
-		// "connecting to <host>" wraps every NewConnection failure, so only
+		// "connecting to <host>" wraps every newConnection failure, so only
 		// the SSH-dial marker proves the failure happened at dial time and
 		// not earlier (e.g. no auth methods available) — same strength as
 		// the refused-dial subtests above.

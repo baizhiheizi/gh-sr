@@ -135,9 +135,9 @@ func TestNewAltView_enablesAltScreen(t *testing.T) {
 func TestPrintTable_emptyStyled(t *testing.T) {
 	t.Parallel()
 	var buf strings.Builder
-	ok := PrintTable(&buf, TablePrintOptions{EmptyMsg: "No runners found."})
+	ok := printTable(&buf, tablePrintOptions{EmptyMsg: "No runners found."})
 	if ok {
-		t.Fatal("PrintTable should return false for empty rows")
+		t.Fatal("printTable should return false for empty rows")
 	}
 	if got := buf.String(); got != "No runners found.\n" {
 		t.Errorf("got %q want %q", got, "No runners found.\n")

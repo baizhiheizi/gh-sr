@@ -11,14 +11,14 @@ import (
 	"github.com/an-lee/gh-sr/internal/hostshell/ps"
 )
 
-// LocalConnection executes commands on the local machine via os/exec.
-type LocalConnection struct{}
+// localConnection executes commands on the local machine via os/exec.
+type localConnection struct{}
 
-func NewLocalConnection() *LocalConnection {
-	return &LocalConnection{}
+func newLocalConnection() *localConnection {
+	return &localConnection{}
 }
 
-func (c *LocalConnection) Run(cmd string) (string, error) {
+func (c *localConnection) Run(cmd string) (string, error) {
 	var proc *exec.Cmd
 	if runtime.GOOS == "windows" {
 		args := ps.CommandArgs(cmd)
@@ -34,7 +34,7 @@ func (c *LocalConnection) Run(cmd string) (string, error) {
 	})
 }
 
-func (c *LocalConnection) Upload(localPath, remotePath string) error {
+func (c *localConnection) Upload(localPath, remotePath string) error {
 	if err := os.MkdirAll(filepath.Dir(remotePath), 0o755); err != nil {
 		return fmt.Errorf("creating directory for %s: %w", remotePath, err)
 	}
@@ -58,6 +58,6 @@ func (c *LocalConnection) Upload(localPath, remotePath string) error {
 	return nil
 }
 
-func (c *LocalConnection) Close() error {
+func (c *localConnection) Close() error {
 	return nil
 }

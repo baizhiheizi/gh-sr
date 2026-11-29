@@ -128,10 +128,10 @@ type Decoded struct {
 	OK      bool
 }
 
-// Decode parses one raw line. It recognizes the canonical
+// decode parses one raw line. It recognizes the canonical
 // "@@<tag>:<n>[|<tail>]" marker and the flat "<tag>:<tail>" form used by the
 // cache probe. Plain payload lines (no colon) return OK=false with Raw set.
-func Decode(raw string) (Decoded, bool) {
+func decode(raw string) (Decoded, bool) {
 	line := strings.TrimRight(raw, "\r")
 	i := strings.IndexByte(line, ':')
 	if i < 0 {
@@ -165,7 +165,7 @@ func Decode(raw string) (Decoded, bool) {
 func Lines(out string) iter.Seq[Decoded] {
 	return func(yield func(Decoded) bool) {
 		for raw := range strings.SplitSeq(out, "\n") {
-			d, _ := Decode(raw)
+			d, _ := decode(raw)
 			if !yield(d) {
 				return
 			}

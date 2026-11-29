@@ -74,7 +74,7 @@ func BenchmarkInstanceNames(b *testing.B) {
 func BenchmarkDefaultLabels(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		DefaultLabels("linux", "amd64")
+		defaultLabels("linux", "amd64")
 	}
 }
 

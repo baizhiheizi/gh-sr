@@ -19,14 +19,14 @@ const lockfilesLimit = 20
 // runner image expects. Older compiles at minimum get a WARN.
 const lockCompilerMinVersion = "0.88.0"
 
-// LockFinding is one classification result for a compiled workflow file.
-type LockFinding struct {
+// lockFinding is one classification result for a compiled workflow file.
+type lockFinding struct {
 	Sev  string // sevFail or sevWarn
 	Name string // workflow file name
 	Msg  string
 }
 
-// AnalyzeLockWorkflow classifies one compiled gh-aw workflow's content against
+// analyzeLockWorkflow classifies one compiled gh-aw workflow's content against
 // the retired sudo/iptables sandbox era. Pure function (no I/O) so the marker
 // rules are unit-testable against fixture contents.
 //
@@ -38,8 +38,8 @@ type LockFinding struct {
 //
 // WARN: compiler_version in the front matter is older than
 // lockCompilerMinVersion (compilable, but not verified against the v2 image).
-func AnalyzeLockWorkflow(name, content string) []LockFinding {
-	var out []LockFinding
+func analyzeLockWorkflow(name, content string) []lockFinding {
+	var out []lockFinding
 
 	retired := []string{"sudo -E awf", "docker-sudo-iptables"}
 	hasHostNetworkGateway := strings.Contains(content, "--network host") && strings.Contains(content, "gh-aw-mcpg")
@@ -54,7 +54,7 @@ func AnalyzeLockWorkflow(name, content string) []LockFinding {
 		marker = "--network host + gh-aw-mcpg"
 	}
 	if marker != "" {
-		out = append(out, LockFinding{
+		out = append(out, lockFinding{
 			Sev:  sevFail,
 			Name: name,
 			Msg: fmt.Sprintf("compiled for the retired sudo/iptables sandbox (marker: %q); agentic jobs will fail on the v2 runner image — recompile with gh-aw >= v%s",
@@ -63,7 +63,7 @@ func AnalyzeLockWorkflow(name, content string) []LockFinding {
 	}
 
 	if v := lockCompilerVersion(content); v != "" && compareSemver(v, lockCompilerMinVersion) < 0 {
-		out = append(out, LockFinding{
+		out = append(out, lockFinding{
 			Sev:  sevWarn,
 			Name: name,
 			Msg: fmt.Sprintf("compiler_version %s is older than v%s; recompile (gh aw compile) against gh-aw >= v%s for the rootless sandbox",
@@ -132,7 +132,7 @@ func checkLockWorkflows(w io.Writer, gh *runner.GitHubClient, repos []string, r 
 		needsRecompile := 0
 		for _, f := range files {
 			checked++
-			for _, finding := range AnalyzeLockWorkflow(f.Name, f.Content) {
+			for _, finding := range analyzeLockWorkflow(f.Name, f.Content) {
 				if finding.Sev == sevFail {
 					needsRecompile++
 				}

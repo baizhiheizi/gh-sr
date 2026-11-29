@@ -42,7 +42,7 @@ func newDownMockExecutor() *testutil.MockExecutor {
 }
 
 // cfgWithLocalHost builds a config with a single fully-resolved local host so
-// resolveAndFilter → ResolveHostInfo short-circuits (no SSH detection, no
+// resolveAndFilter → resolveHostInfo short-circuits (no SSH detection, no
 // fan-out) and the orchestrator proceeds directly to per-runner dispatch.
 func cfgWithLocalHost(hosts ...string) *config.Config {
 	c := &config.Config{Hosts: make(map[string]config.HostConfig)}

@@ -66,8 +66,8 @@ type InstallOpts struct {
 	AtTime string
 }
 
-// Detect reports whether a disk prune schedule is installed on this machine.
-func Detect() (ScheduleKind, error) {
+// detect reports whether a disk prune schedule is installed on this machine.
+func detect() (ScheduleKind, error) {
 	switch runtimeGOOS {
 	case "linux":
 		home, err := os.UserHomeDir()
@@ -151,7 +151,7 @@ func Uninstall() error {
 
 // Status returns a human-readable schedule status string.
 func Status() (ScheduleKind, string, error) {
-	kind, err := Detect()
+	kind, err := detect()
 	if err != nil {
 		return KindNone, "", err
 	}

@@ -486,7 +486,7 @@ var installKinds = []struct {
 }{
 	{"linux user", "linux", false, false, "systemctl --user enable", ".config/systemd/user/ghsr-runner-ci-1.service"},
 	{"linux system", "linux", true, false, "systemctl enable", "/etc/systemd/system/ghsr-runner-ci-1.service"},
-	// launchd labels look like "com.github.ghsr.runner.<instance>" (see LaunchdLabel).
+	// launchd labels look like "com.github.ghsr.runner.<instance>" (see launchdLabel).
 	{"darwin launchd", "darwin", false, false, "launchctl bootstrap", "Library/LaunchAgents/com.github.ghsr.runner.ci-1.plist"},
 	// Windows uses PowerShell for both the unit write and the registration;
 	// the script body is base64-encoded (only the wrapper substring survives).

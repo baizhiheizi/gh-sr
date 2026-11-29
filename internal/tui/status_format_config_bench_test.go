@@ -6,10 +6,10 @@ import (
 	"github.com/an-lee/gh-sr/internal/config"
 )
 
-// benchFormatConfigCfg mirrors the realistic shape a FormatConfig caller
+// benchFormatConfigCfg mirrors the realistic shape a formatConfig caller
 // passes: a few hosts and a handful of runners (the typical developer
 // config), plus one ephemeral + one container-mode runner so the %s/%d
-// branches inside FormatConfig are all exercised.
+// branches inside formatConfig are all exercised.
 var benchFormatConfigCfg = func() *config.Config {
 	hosts := map[string]config.HostConfig{
 		"alpha":   {Addr: "local", OS: "linux", Arch: "amd64"},
@@ -25,15 +25,15 @@ var benchFormatConfigCfg = func() *config.Config {
 	return &config.Config{Hosts: hosts, Runners: runners}
 }()
 
-// BenchmarkFormatConfig is the sentinel for FormatConfig. The function
+// BenchmarkFormatConfig is the sentinel for formatConfig. The function
 // is called whenever the user opens the dashboard's config panel
-// (`m.scrollLines = wrapLines(FormatConfig(m.cfg), ...)`) — not the
+// (`m.scrollLines = wrapLines(formatConfig(m.cfg), ...)`) — not the
 // 5-second refresh tick, but still user-driven and a focus area for
 // removing the per-render reflection + []interface{} allocations that
 // fmt.Sprintf drags in.
 func BenchmarkFormatConfig(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		_ = FormatConfig(benchFormatConfigCfg)
+		_ = formatConfig(benchFormatConfigCfg)
 	}
 }

@@ -30,7 +30,7 @@ func newLogsMockExecutor(logOutput string) *testutil.MockExecutor {
 }
 
 // cfgWithLogRunner builds a single-runner config on the given local hosts so
-// ResolveHostInfo short-circuits (no SSH detection, no fan-out) and Logs
+// resolveHostInfo short-circuits (no SSH detection, no fan-out) and Logs
 // proceeds straight to FindRunnerForLogs.
 func cfgWithLogRunner(hosts []string, runners []config.RunnerConfig) *config.Config {
 	c := &config.Config{Hosts: make(map[string]config.HostConfig)}

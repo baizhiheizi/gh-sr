@@ -202,7 +202,7 @@ func TestRemove_ResolveHostInfoError(t *testing.T) {
 
 	mgr := &runner.Manager{}
 	cfg := &config.Config{Hosts: map[string]config.HostConfig{
-		// non-local AND missing OS/arch → triggers ResolveHostInfo probe.
+		// non-local AND missing OS/arch → triggers resolveHostInfo probe.
 		"h1": {Addr: "user@10.0.0.1"},
 	}}
 	cfg.Runners = []config.RunnerConfig{

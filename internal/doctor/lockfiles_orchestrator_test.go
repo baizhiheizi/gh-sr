@@ -219,7 +219,7 @@ func TestCheckLockWorkflows(t *testing.T) {
 			t.Errorf("any FAIL must still emit the recompile hint, got:\n%s", buf.String())
 		}
 		// FAIL must print before WARN (the orchestrator iterates findings in
-		// the order AnalyzeLockWorkflow returns them).
+		// the order analyzeLockWorkflow returns them).
 		failIdx := strings.Index(buf.String(), "FAIL  [lockfiles")
 		warnIdx := strings.Index(buf.String(), "WARN  [lockfiles")
 		if failIdx < 0 || warnIdx < 0 || failIdx > warnIdx {

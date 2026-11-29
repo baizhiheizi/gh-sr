@@ -29,8 +29,8 @@ func EnvFilePath() (string, error) {
 	return filepath.Join(d, "env"), nil
 }
 
-// UserRunnersPath returns ~/.gh-sr/runners.yml.
-func UserRunnersPath() (string, error) {
+// userRunnersPath returns ~/.gh-sr/runners.yml.
+func userRunnersPath() (string, error) {
 	d, err := SrDir()
 	if err != nil {
 		return "", err
@@ -47,7 +47,7 @@ func ResolveConfigPath(cfgFlag string) (string, error) {
 	if v := os.Getenv(EnvVarConfigPath); v != "" {
 		return filepath.Abs(v)
 	}
-	return UserRunnersPath()
+	return userRunnersPath()
 }
 
 // BootstrapEnv loads ~/.gh-sr/env into the process environment if the file exists.
@@ -56,10 +56,10 @@ func BootstrapEnv() error {
 	if err != nil {
 		return err
 	}
-	return ApplyEnvFile(p)
+	return applyEnvFile(p)
 }
 
-// EnsureEnvFile creates the env file at path from EnvFileTemplate when it is
+// EnsureEnvFile creates the env file at path from envFileTemplate when it is
 // missing (parent directory included), and reports whether it created one.
 // It is the one implementation behind `gh sr init`, `gh sr config edit-env`,
 // and the dashboard's edit-env action — previously three copies of
@@ -69,7 +69,7 @@ func EnsureEnvFile(path string) (created bool, err error) {
 		return false, err
 	}
 	if _, err := os.Stat(path); os.IsNotExist(err) {
-		if err := os.WriteFile(path, []byte(EnvFileTemplate), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(envFileTemplate), 0o600); err != nil {
 			return false, err
 		}
 		return true, nil

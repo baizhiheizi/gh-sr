@@ -60,9 +60,9 @@ func TestPreferred(t *testing.T) {
 			}
 			t.Setenv("VISUAL", tc.visual)
 			t.Setenv("EDITOR", tc.editor)
-			got := Preferred()
+			got := preferred()
 			if got != tc.want {
-				t.Errorf("Preferred() = %q, want %q", got, tc.want)
+				t.Errorf("preferred() = %q, want %q", got, tc.want)
 			}
 		})
 	}

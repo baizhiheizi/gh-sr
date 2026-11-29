@@ -149,9 +149,9 @@ func TestServiceCleanup_UnknownHostFilter(t *testing.T) {
 // surfaces with the host-name prefix and the underlying error wrapped. No
 // per-host banner must appear (the orchestrator fails before writing).
 //
-// The host entry must have OS/Arch pre-resolved so ResolveHostInfo (called
+// The host entry must have OS/Arch pre-resolved so resolveHostInfo (called
 // first) is a no-op — otherwise the connect failure happens inside
-// ResolveHostInfo and surfaces with "auto-detect" prefix instead of
+// resolveHostInfo and surfaces with "auto-detect" prefix instead of
 // "connect". This test specifically exercises the per-host connect call in
 // the orphan-detection loop.
 func TestServiceCleanup_ConnectError(t *testing.T) {

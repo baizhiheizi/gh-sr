@@ -140,7 +140,7 @@ func TestGroupRunnersByHost(t *testing.T) {
 func TestResolveAndFilter(t *testing.T) {
 	t.Parallel()
 
-	// fully resolved local host → ResolveHostInfo short-circuits
+	// fully resolved local host → resolveHostInfo short-circuits
 	resolvedCfg := func() *config.Config {
 		return &config.Config{
 			Hosts: map[string]config.HostConfig{

@@ -25,10 +25,10 @@ import (
 	"github.com/an-lee/gh-sr/internal/hostshell"
 )
 
-// HomePrefix is the remote-shell home prefix a configured storage path may
+// homePrefix is the remote-shell home prefix a configured storage path may
 // carry. Docker bind mounts and mkdir do not undergo shell expansion, so the
 // prefix has to be resolved to an absolute path before use.
-const HomePrefix = "$HOME"
+const homePrefix = "$HOME"
 
 // StatusInfo is the reported state of one host-published service container.
 type StatusInfo struct {
@@ -40,17 +40,17 @@ type StatusInfo struct {
 	Healthy      bool // the service's health endpoint answered
 }
 
-// StoragePathOrDefault returns the configured storage path, falling back to
+// storagePathOrDefault returns the configured storage path, falling back to
 // defaultPath when the configuration leaves it empty.
-func StoragePathOrDefault(configured, defaultPath string) string {
+func storagePathOrDefault(configured, defaultPath string) string {
 	if configured == "" {
 		return defaultPath
 	}
 	return configured
 }
 
-// RemoteHome resolves the remote shell's home directory.
-func RemoteHome(h *host.Host) (string, error) {
+// remoteHome resolves the remote shell's home directory.
+func remoteHome(h *host.Host) (string, error) {
 	out, err := h.Run("echo $HOME")
 	if err != nil {
 		return "", fmt.Errorf("resolving home dir: %w", err)
@@ -67,25 +67,25 @@ func RemoteHome(h *host.Host) (string, error) {
 // an empty home is an error, because a path that silently lost its prefix
 // would point at the wrong directory.
 func ExpandHomePath(home, configured, defaultPath string) (string, error) {
-	p := StoragePathOrDefault(configured, defaultPath)
-	if !strings.HasPrefix(p, HomePrefix) {
+	p := storagePathOrDefault(configured, defaultPath)
+	if !strings.HasPrefix(p, homePrefix) {
 		return p, nil
 	}
 	if home == "" {
 		return "", fmt.Errorf("resolving home dir: empty $HOME")
 	}
-	return home + p[len(HomePrefix):], nil
+	return home + p[len(homePrefix):], nil
 }
 
 // ResolveStoragePath resolves the host-side storage dir of a service:
 // an empty configuration falls back to defaultPath, and a $HOME-prefixed path
 // is expanded against the remote shell's home directory.
 func ResolveStoragePath(h *host.Host, configured, defaultPath string) (string, error) {
-	p := StoragePathOrDefault(configured, defaultPath)
-	if !strings.HasPrefix(p, HomePrefix) {
+	p := storagePathOrDefault(configured, defaultPath)
+	if !strings.HasPrefix(p, homePrefix) {
 		return p, nil
 	}
-	home, err := RemoteHome(h)
+	home, err := remoteHome(h)
 	if err != nil {
 		return "", err
 	}
@@ -101,9 +101,9 @@ func ResolveStoragePath(h *host.Host, configured, defaultPath string) (string, e
 // It is the shell-side twin of ExpandHomePath: the generated script and the
 // parser that reads its output must agree on the convention.
 func StoragePathShell(configured, defaultPath string) string {
-	p := StoragePathOrDefault(configured, defaultPath)
-	if strings.HasPrefix(p, HomePrefix) {
-		return "storage=$HOME" + hostshell.PosixSingleQuote(p[len(HomePrefix):])
+	p := storagePathOrDefault(configured, defaultPath)
+	if strings.HasPrefix(p, homePrefix) {
+		return "storage=$HOME" + hostshell.PosixSingleQuote(p[len(homePrefix):])
 	}
 	return "storage=" + hostshell.PosixSingleQuote(p)
 }

@@ -58,7 +58,7 @@ func hostMetricsColorize(col int, cell string) string {
 
 // PrintHostMetricsTable prints a tabular summary of host resource usage to stdout.
 func PrintHostMetricsTable(metrics []host.HostMetrics) {
-	PrintTable(os.Stdout, TablePrintOptions{
+	printTable(os.Stdout, tablePrintOptions{
 		Title:    "Host Metrics",
 		EmptyMsg: "No hosts found.",
 		Headers:  hostMetricsHeaders,

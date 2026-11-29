@@ -14,18 +14,18 @@ import (
 )
 
 // Executor abstracts command execution on a host. SSHConnection and
-// LocalConnection both implement this interface.
+// localConnection both implement this interface.
 type Executor interface {
 	Run(cmd string) (string, error)
 	Upload(localPath, remotePath string) error
 	Close() error
 }
 
-type Connection struct {
+type connection struct {
 	client *ssh.Client
 }
 
-func NewConnection(user, addr string) (*Connection, error) {
+func newConnection(user, addr string) (*connection, error) {
 	if !strings.Contains(addr, ":") {
 		addr = addr + ":22"
 	}
@@ -65,10 +65,10 @@ func NewConnection(user, addr string) (*Connection, error) {
 		return nil, fmt.Errorf("SSH dial %s@%s: %w%s", user, addr, err, hostKeyHint(err, user, host))
 	}
 
-	return &Connection{client: client}, nil
+	return &connection{client: client}, nil
 }
 
-func (c *Connection) Run(cmd string) (string, error) {
+func (c *connection) Run(cmd string) (string, error) {
 	session, err := c.client.NewSession()
 	if err != nil {
 		return "", fmt.Errorf("creating SSH session: %w", err)
@@ -82,7 +82,7 @@ func (c *Connection) Run(cmd string) (string, error) {
 	})
 }
 
-func (c *Connection) Upload(localPath, remotePath string) error {
+func (c *connection) Upload(localPath, remotePath string) error {
 	session, err := c.client.NewSession()
 	if err != nil {
 		return fmt.Errorf("creating SSH session for upload: %w", err)
@@ -116,7 +116,7 @@ func (c *Connection) Upload(localPath, remotePath string) error {
 	return session.Run(fmt.Sprintf("scp -t '%s'", strings.ReplaceAll(dir, "'", "'\\''")))
 }
 
-func (c *Connection) Close() error {
+func (c *connection) Close() error {
 	if c.client != nil {
 		return c.client.Close()
 	}

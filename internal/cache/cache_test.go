@@ -52,8 +52,8 @@ func TestWithTrailingSlash(t *testing.T) {
 		{"", "/"},
 	}
 	for _, tc := range cases {
-		if got := WithTrailingSlash(tc.in); got != tc.want {
-			t.Errorf("WithTrailingSlash(%q) = %q, want %q", tc.in, got, tc.want)
+		if got := withTrailingSlash(tc.in); got != tc.want {
+			t.Errorf("withTrailingSlash(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }

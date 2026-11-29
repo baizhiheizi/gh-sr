@@ -9,12 +9,12 @@ import (
 	"github.com/an-lee/gh-sr/internal/host"
 )
 
-// ResolveHostInfo connects to each host that is missing OS or arch and auto-detects them.
+// resolveHostInfo connects to each host that is missing OS or arch and auto-detects them.
 // It mutates cfg.Hosts in place so all downstream code sees resolved values.
 //
 // Hosts are probed concurrently so that N-host configurations incur O(SSH_latency)
 // instead of O(N × SSH_latency) startup overhead.
-func ResolveHostInfo(w io.Writer, cfg *config.Config) error {
+func resolveHostInfo(w io.Writer, cfg *config.Config) error {
 	if !cfg.NeedsDetection() {
 		return nil
 	}

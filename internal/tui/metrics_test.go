@@ -14,7 +14,7 @@ import (
 // original stdout, and returns whatever fn wrote. Used by the
 // PrintHostMetricsTable tests because that helper writes directly to
 // os.Stdout rather than taking an io.Writer (mirrors the existing
-// PrintTable behavior; matching the call site keeps the surface stable).
+// printTable behavior; matching the call site keeps the surface stable).
 //
 // The pipe must be drained on a goroutine BEFORE fn() writes to it, or the
 // 64 KiB pipe buffer fills and the write blocks. We synchronize the drain

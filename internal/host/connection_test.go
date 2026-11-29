@@ -239,9 +239,9 @@ func TestHasSSHAuth(t *testing.T) {
 func TestNewConnectionNoAuthMethods(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("SSH_AUTH_SOCK", "")
-	_, err := NewConnection("root", "192.0.2.10")
+	_, err := newConnection("root", "192.0.2.10")
 	if err == nil || !strings.Contains(err.Error(), "no SSH authentication methods available") {
-		t.Fatalf("NewConnection without auth = %v, want no-SSH-authentication error", err)
+		t.Fatalf("newConnection without auth = %v, want no-SSH-authentication error", err)
 	}
 }
 

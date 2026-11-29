@@ -9,8 +9,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-// TablePrintOptions configures PrintTable.
-type TablePrintOptions struct {
+// tablePrintOptions configures printTable.
+type tablePrintOptions struct {
 	Title    string
 	EmptyMsg string
 	Headers  []string
@@ -18,9 +18,9 @@ type TablePrintOptions struct {
 	Colorize func(col int, cell string) string
 }
 
-// PrintTable writes a styled lipgloss table to w. When Rows is empty,
+// printTable writes a styled lipgloss table to w. When Rows is empty,
 // EmptyMsg is printed and false is returned.
-func PrintTable(w io.Writer, opts TablePrintOptions) bool {
+func printTable(w io.Writer, opts tablePrintOptions) bool {
 	if len(opts.Rows) == 0 {
 		if opts.EmptyMsg != "" {
 			fmt.Fprintln(w, opts.EmptyMsg)
