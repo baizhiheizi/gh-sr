@@ -9,33 +9,39 @@
   "checks": [
     {
       "area": "hygiene",
-      "checked_at": "2026-11-28",
+      "checked_at": "2026-11-29",
       "result": "acted",
-      "follow_up": "Windows pid/log preamble x5 single-sourced in native.go (draft PR on repo-assist/improve-native-ps-vars, byte-identical emission). Remaining hygiene lead: internal-only exports could be unexported - re-sweep with the next feature batch."
+      "follow_up": "Unexported 28 package-internal-only identifiers across 12 packages (60 files) - draft PR repo-assist/improve-unexport-internal-ids. Types leaked through exported cross-package APIs stay exported; runner's 22 candidates (~274 lines) deferred to a separate follow-up pass."
     },
     {
       "area": "repo_assist_prs",
+      "checked_at": "2026-11-29",
+      "result": "acted",
+      "follow_up": "ONE open draft: unexport sweep on repo-assist/improve-unexport-internal-ids. #686 (changelog) and #687 (PS-vars) merged 11-28, #685 (test-assist config) merged 11-29."
+    },
+    {
+      "area": "tests",
+      "checked_at": "2026-11-29",
+      "result": "no_actionable",
+      "follow_up": "Suite green on main HEAD 0b298d1; validate-before-replace config fix (93ec22e) fully covered - 3 rejection modes each with byte-for-byte unchanged-disk assertion. -race green with the unexport renames."
+    },
+    {
+      "area": "release",
+      "checked_at": "2026-11-29",
+      "result": "monitored",
+      "follow_up": "v0.10.0 (11-16) still latest, now 13 days. Unreleased holds TWO user-facing fixes: #672 (GitHub API timeout) + config write-ordering fix (via #685, prevents runners.yml corruption) plus perf #662/#666/#667/#669/#684. Suggestion refreshed in #595."
+    },
+    {
+      "area": "docs",
       "checked_at": "2026-11-28",
       "result": "acted",
-      "follow_up": "TWO open drafts: docs(changelog) #684 entry + (#672) ref on repo-assist/basics-changelog-684-entry; native.go PS-var refactor on repo-assist/improve-native-ps-vars. #683 merged 11-28, #673 merged 11-25. Correction: the 11-27 Dependabot bundle draft never reached GitHub (no PR on that branch)."
+      "follow_up": "CHANGELOG: #684 perf entry + missing (#672) ref shipped, merged as #686. Refactors #677/#683 deliberately NOT recorded - maintainer's consistent practice. Perf = Changed, fixes = Fixed, refactors skipped."
     },
     {
       "area": "dependencies",
       "checked_at": "2026-11-28",
       "result": "monitored",
       "follow_up": "Maintainer resolved Actions bumps directly: #678/#681 merged, #679/#680 closed unmerged - superseded by the manual gh-aw toolchain bump (75e899b). Do NOT bundle Dependabot Actions PRs in this repo; the maintainer handles them directly. Go deps current."
-    },
-    {
-      "area": "tests",
-      "checked_at": "2026-11-28",
-      "result": "no_actionable",
-      "follow_up": "Full suite green (24 pkgs) at 9fa4853, -race green on internal/runner post-refactor, vet+gofmt clean. Coverage 85-100% except known artifacts (testutil fakes 73.7%, cmd 3.4%)."
-    },
-    {
-      "area": "docs",
-      "checked_at": "2026-11-28",
-      "result": "acted",
-      "follow_up": "CHANGELOG: #684 perf entry (with PR's measured allocs) + missing (#672) ref shipped as draft; refactors #677/#683 deliberately NOT recorded - maintainer's consistent practice. Perf = Changed, fixes = Fixed, refactors skipped."
     },
     {
       "area": "ci",
@@ -48,12 +54,6 @@
       "checked_at": "2026-11-22",
       "result": "acted",
       "follow_up": "ImagesSync + syncPrefetchAfterStart -> fanOutHostsCore (merged #669); #684 trimmed viewMain scaffolding allocs. Remaining hot paths batched (doctor re-checked 11-24, near-minimal). Barrier-mock gotcha: gate ONLY the prefetch pull, not the Ensure pull itself (deadlocks)."
-    },
-    {
-      "area": "release",
-      "checked_at": "2026-11-28",
-      "result": "monitored",
-      "follow_up": "v0.10.0 (11-16) still latest. Unreleased now holds fix #672 + perf #662/#666/#667/#669/#684; release suggestion refreshed in #595 (12 days, tag v0.10.1/v0.11.0 when ready). Releases are maintainer-tagged."
     }
   ],
   "completed_actions": [],
