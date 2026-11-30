@@ -8,40 +8,34 @@
   "fixes": [],
   "checks": [
     {
-      "area": "hygiene",
-      "checked_at": "2026-11-29",
+      "area": "dependencies",
+      "checked_at": "2026-11-30",
       "result": "acted",
-      "follow_up": "Unexported 28 package-internal-only identifiers across 12 packages (60 files) - draft PR repo-assist/improve-unexport-internal-ids. Types leaked through exported cross-package APIs stay exported; runner's 22 candidates (~274 lines) deferred to a separate follow-up pass."
+      "follow_up": "bubbletea 2.1.2 -> 2.2.0 draft PR on repo-assist/eng-bump-bubbletea-2-2-0-20261130 - only outdated direct dep; v2.2.0 additive-only (OSC 7577), x/ansi 0.12.0 rides. Suite/-race green. No changelog entry. Maintainer handles Actions bumps directly."
     },
     {
       "area": "repo_assist_prs",
-      "checked_at": "2026-11-29",
+      "checked_at": "2026-11-30",
       "result": "acted",
-      "follow_up": "ONE open draft: unexport sweep on repo-assist/improve-unexport-internal-ids. #686 (changelog) and #687 (PS-vars) merged 11-28, #685 (test-assist config) merged 11-29."
+      "follow_up": "ONE open draft: bubbletea 2.2.0 bump on repo-assist/eng-bump-bubbletea-2-2-0-20261130. Unexport sweep merged as #688 (main HEAD 9f252fd). #686/#687/#685 merged earlier."
     },
     {
       "area": "tests",
-      "checked_at": "2026-11-29",
+      "checked_at": "2026-11-30",
       "result": "no_actionable",
-      "follow_up": "Suite green on main HEAD 0b298d1; validate-before-replace config fix (93ec22e) fully covered - 3 rejection modes each with byte-for-byte unchanged-disk assertion. -race green with the unexport renames."
+      "follow_up": "Every core package 85.7-100% (session 85.7 lowest). Residuals are deliberate seams: session.Load fatal branches + DoctorFix real closures pinned by wiring tests with injected steps. Suite + -race green on the bump."
     },
     {
       "area": "release",
-      "checked_at": "2026-11-29",
+      "checked_at": "2026-11-30",
       "result": "monitored",
-      "follow_up": "v0.10.0 (11-16) still latest, now 13 days. Unreleased holds TWO user-facing fixes: #672 (GitHub API timeout) + config write-ordering fix (via #685, prevents runners.yml corruption) plus perf #662/#666/#667/#669/#684. Suggestion refreshed in #595."
+      "follow_up": "v0.10.0 (11-16) still latest, now 14 days. Unreleased holds TWO user-facing fixes: #672 (GitHub API timeout) + config write-ordering fix (via #685, prevents runners.yml corruption) plus perf #662/#666/#667/#669/#684. Suggestion kept in #595."
     },
     {
       "area": "docs",
       "checked_at": "2026-11-28",
       "result": "acted",
       "follow_up": "CHANGELOG: #684 perf entry + missing (#672) ref shipped, merged as #686. Refactors #677/#683 deliberately NOT recorded - maintainer's consistent practice. Perf = Changed, fixes = Fixed, refactors skipped."
-    },
-    {
-      "area": "dependencies",
-      "checked_at": "2026-11-28",
-      "result": "monitored",
-      "follow_up": "Maintainer resolved Actions bumps directly: #678/#681 merged, #679/#680 closed unmerged - superseded by the manual gh-aw toolchain bump (75e899b). Do NOT bundle Dependabot Actions PRs in this repo; the maintainer handles them directly. Go deps current."
     },
     {
       "area": "ci",
