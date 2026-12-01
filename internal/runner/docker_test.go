@@ -66,8 +66,8 @@ func TestEnsureHostDocker_installInvokesGetDocker(t *testing.T) {
 	h.SetConn(mock)
 
 	err := EnsureHostDocker(h, io.Discard, "aw-runner")
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending, got %v", err)
 	}
 	if !installCalled {
 		t.Fatal("expected get.docker.com install script")
@@ -160,8 +160,8 @@ func TestEnsureHostDocker_permissionDeniedAutoUsermod(t *testing.T) {
 	h.SetConn(mock)
 
 	err := EnsureHostDocker(h, io.Discard, "aw-runner")
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending after usermod, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending after usermod, got %v", err)
 	}
 	if !usermodCalled {
 		t.Fatal("expected usermod when permission denied")
@@ -191,7 +191,7 @@ func TestEnsureHostDocker_permissionDeniedNoReinstall(t *testing.T) {
 	h.SetConn(mock)
 
 	err := EnsureHostDocker(h, io.Discard, "aw-runner")
-	if err == nil || errors.Is(err, ErrDockerGroupPending) {
+	if err == nil || errors.Is(err, errDockerGroupPending) {
 		t.Fatalf("expected permission error when usermod fails, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "usermod") {
@@ -232,8 +232,8 @@ func TestAddSSHTUserToDockerGroup_retryPathAddsAndAnnounces(t *testing.T) {
 		"  Added ", "to",
 		func(string, error) error { return errors.New("should not be called") },
 	)
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending, got %v", err)
 	}
 	if !usermodCalled {
 		t.Fatal("expected usermod to be called")
@@ -265,8 +265,8 @@ func TestAddSSHTUserToDockerGroup_freshInstallPathAddsAndAnnounces(t *testing.T)
 		"  Docker installed and ", "added to",
 		func(string, error) error { return errors.New("should not be called") },
 	)
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending, got %v", err)
 	}
 	if !usermodCalled {
 		t.Fatal("expected usermod to be called")
@@ -342,7 +342,7 @@ func TestAddSSHTUserToDockerGroup_usermodFailurePropagatesWrappedError(t *testin
 			return fmt.Errorf("adding %s to docker group: %w", sshUser, e)
 		},
 	)
-	if err == nil || errors.Is(err, ErrDockerGroupPending) {
+	if err == nil || errors.Is(err, errDockerGroupPending) {
 		t.Fatalf("expected wrapped error, got %v", err)
 	}
 	if !strings.Contains(err.Error(), "adding runner to docker group") {
@@ -434,8 +434,8 @@ func TestEnsureHostDocker_permissionDeniedSkipsSystemctlStart(t *testing.T) {
 	h.SetConn(mock)
 
 	err := EnsureHostDocker(h, io.Discard, "aw-runner")
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending, got %v", err)
 	}
 	if !usermodCalled {
 		t.Fatal("expected usermod when permission denied")

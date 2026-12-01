@@ -7,11 +7,11 @@ import (
 	"github.com/an-lee/gh-sr/internal/host"
 )
 
-// HostInstance is one runner instance present on a host: either configured
+// hostInstance is one runner instance present on a host: either configured
 // (a runners.yml row expanded into instance names, Config pointing at the
 // owning row) or orphan (a directory under ~/.gh-sr/runners no configured
 // row claims, Config nil).
-type HostInstance struct {
+type hostInstance struct {
 	Name   string
 	Config *config.RunnerConfig
 }
@@ -22,7 +22,7 @@ type HostInstance struct {
 type HostInventory struct {
 	// Instances holds every configured and (when includeOnDisk) on-disk
 	// instance, sorted by name. Orphans carry Config == nil.
-	Instances []HostInstance
+	Instances []hostInstance
 	// ListErr is the ListRunnerInstanceDirs error, if any. The configured
 	// half of Instances is still populated; callers choose between failing
 	// the operation (ops disk/prune) and degrading to configured-only rows
@@ -51,7 +51,7 @@ func HostInventoryFor(h *host.Host, runners []config.RunnerConfig, hostName stri
 				continue
 			}
 			seen[inst] = struct{}{}
-			inv.Instances = append(inv.Instances, HostInstance{Name: inst, Config: rc})
+			inv.Instances = append(inv.Instances, hostInstance{Name: inst, Config: rc})
 		}
 	}
 	if !includeOnDisk {
@@ -71,7 +71,7 @@ func HostInventoryFor(h *host.Host, runners []config.RunnerConfig, hostName stri
 			continue
 		}
 		seen[inst] = struct{}{}
-		inv.Instances = append(inv.Instances, HostInstance{Name: inst})
+		inv.Instances = append(inv.Instances, hostInstance{Name: inst})
 	}
 	sortHostInstances(inv.Instances)
 	return inv
@@ -99,6 +99,6 @@ func (inv HostInventory) ConfigByInstance() map[string]*config.RunnerConfig {
 	return out
 }
 
-func sortHostInstances(instances []HostInstance) {
+func sortHostInstances(instances []hostInstance) {
 	sort.Slice(instances, func(i, j int) bool { return instances[i].Name < instances[j].Name })
 }

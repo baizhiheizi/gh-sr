@@ -16,7 +16,7 @@ import (
 
 // setupNativeGitHubServer stands up a tiny httptest server that satisfies the
 // two API calls setupNative performs: GetLatestRunnerVersion
-// (GET /repos/actions/runner/releases/latest) and GetRegistrationTokenScoped
+// (GET /repos/actions/runner/releases/latest) and getRegistrationTokenScoped
 // (POST /repos/<repo>/actions/runners/registration-token). The returned Manager
 // already has GitHub wired to that server. The registration endpoint always
 // returns the configured token; the latest-version endpoint can be customised
@@ -38,7 +38,7 @@ func setupNativeGitHubServer(t *testing.T, version string, versionStatus int) (*
 		}
 	}))
 	t.Cleanup(ts.Close)
-	m := NewManager("")
+	m := newManager("")
 	m.GitHub = NewGitHubClientWithHTTP("p", ts.Client(), ts.URL)
 	return m, ts
 }

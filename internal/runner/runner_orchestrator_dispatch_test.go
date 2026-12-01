@@ -85,7 +85,7 @@ func answerInstancePresence(present map[string]bool) func(string) (string, error
 // EnsureSetup skips Setup without re-running the registration.
 func TestNeedsSetup_nativeAllPresent_returnsFalse(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
 		"ci-1": true,
 		"ci-2": true,
@@ -103,7 +103,7 @@ func TestNeedsSetup_nativeAllPresent_returnsFalse(t *testing.T) {
 // Setup. This is the most common state during `gh sr up` on a fresh host.
 func TestNeedsSetup_nativeMissing_returnsTrue(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
 		"ci-1": true,
 		"ci-2": false,
@@ -122,7 +122,7 @@ func TestNeedsSetup_nativeMissing_returnsTrue(t *testing.T) {
 // than vacuously returning false on an empty slice.
 func TestNeedsSetup_nativeCountClampedToAtLeastOne(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
 		"ci-1": false,
 	})}
@@ -140,7 +140,7 @@ func TestNeedsSetup_nativeCountClampedToAtLeastOne(t *testing.T) {
 // `ok, _ := NativeRunnerConfigPresent(...)` swallow-and-continue pattern).
 func TestNeedsSetup_nativePropagatesCheckSentinelError(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunErr: io.ErrUnexpectedEOF}
 	h := needsSetupMockHost(t, mock)
 	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Host: "h", Count: 1}
@@ -156,7 +156,7 @@ func TestNeedsSetup_nativePropagatesCheckSentinelError(t *testing.T) {
 // branch in NeedsSetup that the native-mode tests do not exercise.
 func TestNeedsSetup_containerAllPresent_returnsFalse(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
 		"rune-1": true,
 		"rune-2": true,
@@ -181,7 +181,7 @@ func TestNeedsSetup_containerAllPresent_returnsFalse(t *testing.T) {
 // not exist must trigger Setup.
 func TestNeedsSetup_containerMissing_returnsTrue(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
 		"rune-1": true,
 		"rune-2": false,
@@ -208,7 +208,7 @@ func TestNeedsSetup_containerMissing_returnsTrue(t *testing.T) {
 // accidental rebuild attempt.
 func TestRebuildImage_skipsNativeRunner(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	var buf bytes.Buffer
 	m.Out = &buf
 	mock := &testutil.MockExecutor{

@@ -16,7 +16,7 @@ import (
 
 // combinedGitHubStub returns an httptest server that handles both the
 // "releases/latest" URL (GetLatestRunnerVersion) and the
-// "actions/runners/registration-token" URL (GetRegistrationTokenScoped).
+// "actions/runners/registration-token" URL (getRegistrationTokenScoped).
 // This matches the production GitHubClient which uses a single apiBase URL
 // for every endpoint. Tests that want to exercise a failure branch flip the
 // corresponding status to a non-OK value.
@@ -48,7 +48,7 @@ func combinedGitHubStub(t *testing.T, versionStatus int, version string, regToke
 // stub returning v1.0.0 for the version + the supplied status for the
 // registration token. The Manager's Out is discarded so the tests can assert
 // h.Run side effects without polluting test output.
-func envTestRig(t *testing.T, mock host.Executor, regTokStatus int) *ContainerEnvironment {
+func envTestRig(t *testing.T, mock host.Executor, regTokStatus int) *containerEnvironment {
 	t.Helper()
 	ts := combinedGitHubStub(t, http.StatusOK, "v1.0.0", regTokStatus, "reg")
 
@@ -68,11 +68,11 @@ func envTestRig(t *testing.T, mock host.Executor, regTokStatus int) *ContainerEn
 		Profile:    "agentic",
 		RunnerMode: config.RunnerModeContainer,
 	}
-	return m.NewContainerEnvironment(h, rc, 0, "aw-1")
+	return m.newContainerEnvironment(h, rc, 0, "aw-1")
 }
 
 // TestContainerEnvironmentProvision_nonLinuxReturnsError pins the early
-// guard: ContainerEnvironment.Provision refuses non-Linux hosts with a clear
+// guard: containerEnvironment.Provision refuses non-Linux hosts with a clear
 // "container is only supported on Linux hosts" message and does NOT shell
 // out to the host at all (no docker inspect, no docker create).
 func TestContainerEnvironmentProvision_nonLinuxReturnsError(t *testing.T) {
@@ -89,7 +89,7 @@ func TestContainerEnvironmentProvision_nonLinuxReturnsError(t *testing.T) {
 
 	m := &Manager{Out: io.Discard}
 	rc := config.RunnerConfig{Name: "aw", Repo: "o/r", Host: "h", Count: 1, Profile: "agentic", RunnerMode: config.RunnerModeContainer}
-	env := m.NewContainerEnvironment(h, rc, 0, "aw-1")
+	env := m.newContainerEnvironment(h, rc, 0, "aw-1")
 
 	err := env.Provision()
 	if err == nil {

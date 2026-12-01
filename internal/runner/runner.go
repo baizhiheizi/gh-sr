@@ -32,7 +32,7 @@ type Manager struct {
 	ContainerImageToolcache []config.ContainerToolcacheEntry
 	// ContainerImageBaseImage is the base (fork) runner image the gh-sr/agentic-runner
 	// image derives FROM (from runners.yml container_runner_image.base_image). Empty
-	// means the DefaultForkRunnerImage constant; see containerImageBaseImage().
+	// means the defaultForkRunnerImage constant; see containerImageBaseImage().
 	ContainerImageBaseImage string
 	// Cache optionally wires the per-host local Actions cache server (from the
 	// runners.yml cache: section; nil = disabled = runners use GitHub's cache
@@ -80,7 +80,7 @@ func (m *Manager) out() io.Writer {
 	return os.Stdout
 }
 
-func NewManager(pat string) *Manager {
+func newManager(pat string) *Manager {
 	return &Manager{
 		GitHub: NewGitHubClient(pat),
 	}
@@ -127,11 +127,11 @@ func (m *Manager) containerImageToolcache() []config.ContainerToolcacheEntry {
 }
 
 // containerImageBaseImage returns the configured fork base image, defaulting to
-// DefaultForkRunnerImage when unset so Manager works in zero-config contexts
+// defaultForkRunnerImage when unset so Manager works in zero-config contexts
 // (tests, native-only hosts) without ops wiring.
 func (m *Manager) containerImageBaseImage() string {
 	if m == nil || m.ContainerImageBaseImage == "" {
-		return DefaultForkRunnerImage
+		return defaultForkRunnerImage
 	}
 	return m.ContainerImageBaseImage
 }
@@ -195,7 +195,7 @@ func (m *Manager) Start(h *host.Host, rc config.RunnerConfig) error {
 			if i > 0 && stagger > 0 {
 				time.Sleep(time.Duration(i*stagger) * time.Second)
 			}
-			env := m.NewContainerEnvironment(h, rc, i, name)
+			env := m.newContainerEnvironment(h, rc, i, name)
 			if err := env.Start(); err != nil {
 				return err
 			}
@@ -339,7 +339,7 @@ func (m *Manager) Remove(h *host.Host, rc config.RunnerConfig) error {
 func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, error) {
 	// Hoist loop-invariant values: EffectiveRunnerMode, DisplayTarget, and the
 	// container-image layout revision return the same result for every
-	// instance of a given RunnerConfig (ContainerImageLayoutRevision only
+	// instance of a given RunnerConfig (containerImageLayoutRevision only
 	// depends on m.GhSrVersion + m.containerImageBaseImage() +
 	// m.containerImageExtraApt(), which are static during one Status() call).
 	// Computing them once outside the loop saves N-1 repeat calls; for a
@@ -379,7 +379,7 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 
 	var expectedLayoutRev string
 	if isContainer {
-		expectedLayoutRev = ContainerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
+		expectedLayoutRev = containerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
 	}
 
 	names := rc.InstanceNames()
@@ -666,7 +666,7 @@ func (m *Manager) CleanupOffline(cfg *config.Config) (int, error) {
 		}
 		for _, r := range runners {
 			if r.Status == "offline" {
-				if err := m.GitHub.DeleteRunnerScoped(key.scope, key.target, r.ID); err != nil {
+				if err := m.GitHub.deleteRunnerScoped(key.scope, key.target, r.ID); err != nil {
 					return removed, fmt.Errorf("deleting runner %s (id=%d): %w", r.Name, r.ID, err)
 				}
 				removed++

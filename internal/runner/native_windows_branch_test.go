@@ -50,7 +50,7 @@ func setupNativeWindowsGitHubServer(t *testing.T, version string, versionStatus 
 		}
 	}))
 	t.Cleanup(ts.Close)
-	m := NewManager("")
+	m := newManager("")
 	m.GitHub = NewGitHubClientWithHTTP("p", ts.Client(), ts.URL)
 	return m, ts
 }
@@ -831,7 +831,7 @@ func TestRemoveNativeDirectory_windowsDeletesViaPowerShell(t *testing.T) {
 		},
 	}
 	h := setupNativeWindowsHost(t, mock)
-	m := NewManager("")
+	m := newManager("")
 
 	if err := m.removeNativeDirectory(h, "ci-1"); err != nil {
 		t.Fatalf("removeNativeDirectory: %v", err)

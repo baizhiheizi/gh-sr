@@ -13,7 +13,7 @@ import (
 // fixed ports, fixed Docker/AWF names, $HOME state) from colliding between concurrent
 // jobs on the same host.
 //
-// ContainerEnvironment (privileged Docker-in-Docker) is the only backend today. The
+// containerEnvironment (privileged Docker-in-Docker) is the only backend today. The
 // interface is deliberately backend-agnostic so a future MicroVMEnvironment (a real
 // fresh VM per runner, where gh-aw "just works" with zero shims) can be added without
 // changing the Manager. Each Environment targets exactly ONE runner instance.
@@ -53,10 +53,10 @@ var (
 	sleepFn = func(d time.Duration) { time.Sleep(d) }
 )
 
-// ContainerEnvironment is the privileged Docker-in-Docker backend: one gh-sr-<instance>
+// containerEnvironment is the privileged Docker-in-Docker backend: one gh-sr-<instance>
 // container per runner instance, each with its own inner dockerd, network namespace,
 // MCP gateway port, and /tmp/gh-aw.
-type ContainerEnvironment struct {
+type containerEnvironment struct {
 	mgr           *Manager
 	h             *host.Host
 	rc            config.RunnerConfig
@@ -64,16 +64,16 @@ type ContainerEnvironment struct {
 	instance      string
 }
 
-// NewContainerEnvironment builds a ContainerEnvironment for a single instance.
-func (m *Manager) NewContainerEnvironment(h *host.Host, rc config.RunnerConfig, instanceIndex int, instance string) *ContainerEnvironment {
-	return &ContainerEnvironment{mgr: m, h: h, rc: rc, instanceIndex: instanceIndex, instance: instance}
+// newContainerEnvironment builds a containerEnvironment for a single instance.
+func (m *Manager) newContainerEnvironment(h *host.Host, rc config.RunnerConfig, instanceIndex int, instance string) *containerEnvironment {
+	return &containerEnvironment{mgr: m, h: h, rc: rc, instanceIndex: instanceIndex, instance: instance}
 }
 
 // Kind identifies the backend.
-func (e *ContainerEnvironment) Kind() string { return config.RunnerModeContainer }
+func (e *containerEnvironment) Kind() string { return config.RunnerModeContainer }
 
 // Provision builds the runner image (if missing) and creates this instance's container.
-func (e *ContainerEnvironment) Provision() error {
+func (e *containerEnvironment) Provision() error {
 	if e.h.OS != "linux" {
 		return fmt.Errorf("runner_mode: container is only supported on Linux hosts")
 	}
@@ -91,27 +91,27 @@ func (e *ContainerEnvironment) Provision() error {
 }
 
 // Start starts the runner container.
-func (e *ContainerEnvironment) Start() error {
+func (e *containerEnvironment) Start() error {
 	return e.mgr.startContainer(e.h, e.instance)
 }
 
 // AwaitHealthy waits until the container is running, the inner dockerd responds, and
 // the actions runner is registered inside it.
-func (e *ContainerEnvironment) AwaitHealthy(timeout time.Duration) error {
+func (e *containerEnvironment) AwaitHealthy(timeout time.Duration) error {
 	return containerAwaitHealthy(e.h, e.instance, timeout)
 }
 
 // Reset runs the per-job teardown inside the container out-of-band. Normally the runner
 // job hooks do this automatically before/after each job; this is an explicit recovery path.
-func (e *ContainerEnvironment) Reset() error {
+func (e *containerEnvironment) Reset() error {
 	cname := containerName(e.instance)
 	// job-completed.sh performs the deterministic teardown and always exits 0.
-	_, err := e.h.Run(DockerExecCommand(cname, "/opt/gh-sr/hooks/job-completed.sh 2>/dev/null || true"))
+	_, err := e.h.Run(dockerExecCommand(cname, "/opt/gh-sr/hooks/job-completed.sh 2>/dev/null || true"))
 	return err
 }
 
 // Destroy deregisters and removes the container and its state directory.
-func (e *ContainerEnvironment) Destroy() error {
+func (e *containerEnvironment) Destroy() error {
 	return e.mgr.removeContainer(e.h, e.rc, e.instance)
 }
 
@@ -127,7 +127,7 @@ func containerAwaitHealthy(h *host.Host, instanceName string, timeout time.Durat
 	lastErr := fmt.Errorf("container %s not ready", cname)
 
 	for {
-		rep, _ := ProbeDinDContainerReadiness(h, cname)
+		rep, _ := probeDinDContainerReadiness(h, cname)
 		switch {
 		case IsContainerAcceptingJobs(rep.State):
 			if !rep.InnerDockerdOK {

@@ -49,7 +49,7 @@ func TestDockerRunArgShape(t *testing.T) {
 	instanceName := rc.InstanceNames()[0] // "agentic-1"
 	cName := containerName(instanceName)
 	stateDir := h.RunnerDir(instanceName)
-	imageTag := AgenticRunnerImageTag + ":2.999.0"
+	imageTag := agenticRunnerImageTag + ":2.999.0"
 
 	// Build the expected docker create command manually (mirrors setupContainer logic).
 	labels := rc.EffectiveLabelsForInstance(h.OS, h.Arch, 0)
@@ -124,7 +124,7 @@ func TestDockerCreateArgShape_resourceLimits(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	newManager := func(createCmd *string) (*Manager, *host.Host) {
+	newTestManager := func(createCmd *string) (*Manager, *host.Host) {
 		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
 			switch {
 			case strings.Contains(cmd, "echo $HOME"):
@@ -142,7 +142,7 @@ func TestDockerCreateArgShape_resourceLimits(t *testing.T) {
 
 	// Set: both flags must appear, quoted, in the emitted create command.
 	var setCmd string
-	m, h := newManager(&setCmd)
+	m, h := newTestManager(&setCmd)
 	rc := config.RunnerConfig{
 		Name:       "aw-runner",
 		Repo:       "o/r",
@@ -152,7 +152,7 @@ func TestDockerCreateArgShape_resourceLimits(t *testing.T) {
 		CPUs:       "8",
 		Memory:     "12g",
 	}
-	if err := m.createContainerInstance(h, rc, 0, "aw-runner-1", AgenticRunnerImageTag+":2.999.0"); err != nil {
+	if err := m.createContainerInstance(h, rc, 0, "aw-runner-1", agenticRunnerImageTag+":2.999.0"); err != nil {
 		t.Fatalf("createContainerInstance (limits set): %v", err)
 	}
 	if !strings.Contains(setCmd, "--cpus '8'") {
@@ -164,9 +164,9 @@ func TestDockerCreateArgShape_resourceLimits(t *testing.T) {
 
 	// Unset: neither flag may appear (unlimited default preserved).
 	var unsetCmd string
-	m2, h2 := newManager(&unsetCmd)
+	m2, h2 := newTestManager(&unsetCmd)
 	rc.CPUs, rc.Memory = "", ""
-	if err := m2.createContainerInstance(h2, rc, 0, "aw-runner-1", AgenticRunnerImageTag+":2.999.0"); err != nil {
+	if err := m2.createContainerInstance(h2, rc, 0, "aw-runner-1", agenticRunnerImageTag+":2.999.0"); err != nil {
 		t.Fatalf("createContainerInstance (limits unset): %v", err)
 	}
 	if strings.Contains(unsetCmd, "--cpus") || strings.Contains(unsetCmd, "--memory") {
@@ -214,7 +214,7 @@ func TestDockerCreateArgShape_perInstanceLabels(t *testing.T) {
 		Count:      2,
 		Labels:     []string{"ci"},
 	}
-	if err := m.createContainerInstance(h, rc, 1, "aw-runner-2", AgenticRunnerImageTag+":2.999.0"); err != nil {
+	if err := m.createContainerInstance(h, rc, 1, "aw-runner-2", agenticRunnerImageTag+":2.999.0"); err != nil {
 		t.Fatalf("createContainerInstance: %v", err)
 	}
 
@@ -229,7 +229,7 @@ func TestDockerCreateArgShape_perInstanceLabels(t *testing.T) {
 // TestAgenticRunnerImageTag verifies the image tag format used by container mode.
 func TestAgenticRunnerImageTag(t *testing.T) {
 	t.Parallel()
-	tag := AgenticRunnerImageTag
+	tag := agenticRunnerImageTag
 	if !strings.HasPrefix(tag, "gh-sr/") {
 		t.Errorf("image tag should start with gh-sr/, got %q", tag)
 	}
@@ -242,24 +242,24 @@ func TestAgenticRunnerImageTag(t *testing.T) {
 
 func TestContainerRunnerImageTag(t *testing.T) {
 	t.Parallel()
-	fork := DefaultForkRunnerImage
-	base := AgenticRunnerImageTag + ":" + baseImageTag(fork)
-	if got := ContainerRunnerImageTag(fork, nil, nil); got != base {
+	fork := defaultForkRunnerImage
+	base := agenticRunnerImageTag + ":" + baseImageTag(fork)
+	if got := containerRunnerImageTag(fork, nil, nil); got != base {
 		t.Errorf("empty extras: got %q want %q", got, base)
 	}
-	if got := ContainerRunnerImageTag(fork, []string{}, nil); got != base {
+	if got := containerRunnerImageTag(fork, []string{}, nil); got != base {
 		t.Errorf("empty slice: got %q want %q", got, base)
 	}
-	a := ContainerRunnerImageTag(fork, []string{"sqlite3", "ffmpeg"}, nil)
-	b := ContainerRunnerImageTag(fork, []string{"ffmpeg", "sqlite3"}, nil)
+	a := containerRunnerImageTag(fork, []string{"sqlite3", "ffmpeg"}, nil)
+	b := containerRunnerImageTag(fork, []string{"ffmpeg", "sqlite3"}, nil)
 	if a != b {
 		t.Errorf("order should not matter: %q vs %q", a, b)
 	}
 	if want := base + "-x658af759"; a != want {
 		t.Errorf("tag with extras: got %q want %q", a, want)
 	}
-	dup := ContainerRunnerImageTag(fork, []string{"curl", "curl"}, nil)
-	once := ContainerRunnerImageTag(fork, []string{"curl"}, nil)
+	dup := containerRunnerImageTag(fork, []string{"curl", "curl"}, nil)
+	once := containerRunnerImageTag(fork, []string{"curl"}, nil)
 	if dup != once {
 		t.Errorf("duplicates should be ignored: got %q vs %q", dup, once)
 	}
@@ -268,13 +268,13 @@ func TestContainerRunnerImageTag(t *testing.T) {
 	toolcache := []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5/x64"},
 	}
-	if got := ContainerRunnerImageTag(fork, nil, toolcache); got != base+"-xd59d010e" {
+	if got := containerRunnerImageTag(fork, nil, toolcache); got != base+"-xd59d010e" {
 		t.Errorf("tag with toolcache: got %q want %q", got, base+"-xd59d010e")
 	}
 	withComplete := []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5", Complete: "Ruby/4.0.5/x64.complete"},
 	}
-	if got := ContainerRunnerImageTag(fork, nil, withComplete); got == ContainerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
+	if got := containerRunnerImageTag(fork, nil, withComplete); got == containerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5"},
 	}) {
 		t.Error("a changed complete path must change the tag")
@@ -285,12 +285,12 @@ func TestContainerRunnerImageTag(t *testing.T) {
 	withStrip := []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/jdk.tar.gz", Dir: "jdk-temurin-17", Strip: 1},
 	}
-	if got := ContainerRunnerImageTag(fork, nil, withStrip); got == ContainerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
+	if got := containerRunnerImageTag(fork, nil, withStrip); got == containerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/jdk.tar.gz", Dir: "jdk-temurin-17"},
 	}) {
 		t.Error("a changed strip count must change the tag")
 	}
-	if got := ContainerRunnerImageTag(fork, nil, withStrip); got == ContainerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
+	if got := containerRunnerImageTag(fork, nil, withStrip); got == containerRunnerImageTag(fork, nil, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/jdk.tar.gz", Dir: "jdk-temurin-17", Strip: 2},
 	}) {
 		t.Error("a different strip count must change the tag")
@@ -303,22 +303,22 @@ func TestContainerRunnerImageTag(t *testing.T) {
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5/x64"},
 		{URL: "https://example.com/node.tar.gz", Dir: "node/24.20.0/x64"},
 	}
-	if got := ContainerRunnerImageTag(fork, nil, reordered); got != ContainerRunnerImageTag(fork, nil, flipped) {
-		t.Errorf("toolcache order should not matter: %q vs %q", got, ContainerRunnerImageTag(fork, nil, flipped))
+	if got := containerRunnerImageTag(fork, nil, reordered); got != containerRunnerImageTag(fork, nil, flipped) {
+		t.Errorf("toolcache order should not matter: %q vs %q", got, containerRunnerImageTag(fork, nil, flipped))
 	}
-	both := ContainerRunnerImageTag(fork, []string{"sqlite3", "ffmpeg"}, toolcache)
+	both := containerRunnerImageTag(fork, []string{"sqlite3", "ffmpeg"}, toolcache)
 	if both != base+"-xe417eab0" {
 		t.Errorf("tag with extras+toolcache: got %q want %q", both, base+"-xe417eab0")
 	}
 	// A base_image bump must change the local tag (that is what triggers a rebuild):
 	// digest pins shorten to "d" + first 12 digest chars; untagged refs map to "latest".
 	digest := fork[:strings.LastIndex(fork, ":")] + "@sha256:" + strings.Repeat("ab", 32)
-	if got := ContainerRunnerImageTag(digest, nil, nil); got != AgenticRunnerImageTag+":dabababababab" {
-		t.Errorf("digest-pinned base: got %q, want %q", got, AgenticRunnerImageTag+":dabababababab")
+	if got := containerRunnerImageTag(digest, nil, nil); got != agenticRunnerImageTag+":dabababababab" {
+		t.Errorf("digest-pinned base: got %q, want %q", got, agenticRunnerImageTag+":dabababababab")
 	}
 	untagged := "ghcr.io/falcondev-oss/actions-runner"
-	if got := ContainerRunnerImageTag(untagged, nil, nil); got != AgenticRunnerImageTag+":latest" {
-		t.Errorf("untagged base: got %q, want %q", got, AgenticRunnerImageTag+":latest")
+	if got := containerRunnerImageTag(untagged, nil, nil); got != agenticRunnerImageTag+":latest" {
+		t.Errorf("untagged base: got %q, want %q", got, agenticRunnerImageTag+":latest")
 	}
 }
 
@@ -330,15 +330,15 @@ func TestContainerRunnerImageTag(t *testing.T) {
 // deployed container.
 func TestContainerImageLayoutRevision_toolcacheStrip(t *testing.T) {
 	t.Parallel()
-	fork := DefaultForkRunnerImage
+	fork := defaultForkRunnerImage
 	entry := func(strip int) []config.ContainerToolcacheEntry {
 		return []config.ContainerToolcacheEntry{
 			{URL: "https://example.com/jdk.tar.gz", Dir: "jdk-temurin-17", Strip: strip},
 		}
 	}
-	noStrip := ContainerImageLayoutRevision("dev", fork, nil, entry(0))
-	strip1 := ContainerImageLayoutRevision("dev", fork, nil, entry(1))
-	strip2 := ContainerImageLayoutRevision("dev", fork, nil, entry(2))
+	noStrip := containerImageLayoutRevision("dev", fork, nil, entry(0))
+	strip1 := containerImageLayoutRevision("dev", fork, nil, entry(1))
+	strip2 := containerImageLayoutRevision("dev", fork, nil, entry(2))
 	if noStrip == strip1 {
 		t.Fatal("adding strip must change the layout revision")
 	}
@@ -1408,10 +1408,10 @@ func TestDockerCreateEnvLineIf(t *testing.T) {
 // by constructing the expected command string rather than executing it).
 func TestBuildAgenticRunnerImageCmdShape(t *testing.T) {
 	t.Parallel()
-	baseImage := DefaultForkRunnerImage
-	imageTag := ContainerRunnerImageTag(baseImage, nil, nil)
+	baseImage := defaultForkRunnerImage
+	imageTag := containerRunnerImageTag(baseImage, nil, nil)
 	ghVer := "vtest"
-	rev := ContainerImageLayoutRevision(ghVer, baseImage, nil, nil)
+	rev := containerImageLayoutRevision(ghVer, baseImage, nil, nil)
 	labelRev := hostshell.PosixSingleQuote(dockerLabelImageRevision + "=" + rev)
 	labelCLI := hostshell.PosixSingleQuote(dockerLabelCLIVersion + "=" + ghVer)
 
@@ -1645,32 +1645,32 @@ func TestContainerLocalStatusImageAndRevision_one_ssh_round_trip(t *testing.T) {
 
 func TestContainerImageLayoutRevision_stable(t *testing.T) {
 	t.Parallel()
-	base := DefaultForkRunnerImage
-	a := ContainerImageLayoutRevision("1.0.0", base, []string{"curl"}, nil)
-	b := ContainerImageLayoutRevision("1.0.0", base, []string{"curl"}, nil)
+	base := defaultForkRunnerImage
+	a := containerImageLayoutRevision("1.0.0", base, []string{"curl"}, nil)
+	b := containerImageLayoutRevision("1.0.0", base, []string{"curl"}, nil)
 	if a != b {
 		t.Fatalf("expected stable revision, %q vs %q", a, b)
 	}
 	if len(a) != 12 {
 		t.Fatalf("expected 12 hex chars, got %q len %d", a, len(a))
 	}
-	if c := ContainerImageLayoutRevision("1.0.0", base, []string{"git"}, nil); c == a {
+	if c := containerImageLayoutRevision("1.0.0", base, []string{"git"}, nil); c == a {
 		t.Fatal("different extras should change revision")
 	}
-	if c := ContainerImageLayoutRevision("1.0.0", "ghcr.io/falcondev-oss/actions-runner:9.9.9", []string{"curl"}, nil); c == a {
+	if c := containerImageLayoutRevision("1.0.0", "ghcr.io/falcondev-oss/actions-runner:9.9.9", []string{"curl"}, nil); c == a {
 		t.Fatal("a different base image should change revision")
 	}
-	if c := ContainerImageLayoutRevision("1.0.1", base, []string{"curl"}, nil); c == a {
+	if c := containerImageLayoutRevision("1.0.1", base, []string{"curl"}, nil); c == a {
 		t.Fatal("a different gh-sr version should change revision")
 	}
-	if c := ContainerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
+	if c := containerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5/x64"},
 	}); c == a {
 		t.Fatal("a different toolcache bake list should change revision")
 	}
-	if c := ContainerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
+	if c := containerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5/x64"},
-	}); c != ContainerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
+	}); c != containerImageLayoutRevision("1.0.0", base, []string{"curl"}, []config.ContainerToolcacheEntry{
 		{URL: "https://example.com/ruby.tar.gz", Dir: "Ruby/4.0.5/x64"},
 	}) {
 		t.Fatal("identical toolcache lists should produce identical revisions")
@@ -1953,7 +1953,7 @@ func TestSetupContainer_ContainersPresenceOneSshRoundTrip(t *testing.T) {
 // rather than up to N per-instance probes.
 func TestNeedsSetup_ContainerOneSshRoundTrip(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
 		switch {
 		case strings.Contains(cmd, "docker ps -a --filter name=gh-sr-"):
@@ -2358,8 +2358,8 @@ func TestSetupContainer_propagatesDockerGroupPending(t *testing.T) {
 	}
 
 	err := m.setupContainer(h, rc)
-	if !errors.Is(err, ErrDockerGroupPending) {
-		t.Fatalf("expected ErrDockerGroupPending, got %v", err)
+	if !errors.Is(err, errDockerGroupPending) {
+		t.Fatalf("expected errDockerGroupPending, got %v", err)
 	}
 	for _, c := range mock.Calls {
 		if strings.Contains(c, "docker image inspect") || strings.Contains(c, "docker build") {
@@ -2385,10 +2385,10 @@ func TestManager_resolveContainerImageInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveContainerImageInputs: %v", err)
 	}
-	if baseImage != DefaultForkRunnerImage {
-		t.Errorf("baseImage: got %q, want %q", baseImage, DefaultForkRunnerImage)
+	if baseImage != defaultForkRunnerImage {
+		t.Errorf("baseImage: got %q, want %q", baseImage, defaultForkRunnerImage)
 	}
-	wantTag := ContainerRunnerImageTag(DefaultForkRunnerImage, []string{"sqlite3", "ffmpeg"}, nil)
+	wantTag := containerRunnerImageTag(defaultForkRunnerImage, []string{"sqlite3", "ffmpeg"}, nil)
 	if imageTag != wantTag {
 		t.Errorf("imageTag: got %q, want %q", imageTag, wantTag)
 	}
@@ -2399,7 +2399,7 @@ func TestManager_resolveContainerImageInputs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolveContainerImageInputs(override): %v", err)
 	}
-	if base2 != "ghcr.io/falcondev-oss/actions-runner:9.9.9" || tag2 != ContainerRunnerImageTag("ghcr.io/falcondev-oss/actions-runner:9.9.9", nil, nil) {
+	if base2 != "ghcr.io/falcondev-oss/actions-runner:9.9.9" || tag2 != containerRunnerImageTag("ghcr.io/falcondev-oss/actions-runner:9.9.9", nil, nil) {
 		t.Errorf("override: got (%q, %q)", base2, tag2)
 	}
 
@@ -2427,7 +2427,7 @@ func TestManager_buildRunnerImageIfMissing_alreadyPresent(t *testing.T) {
 	h.SetConn(mock)
 	m := &Manager{GhSrVersion: "1.2.3"}
 
-	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", DefaultForkRunnerImage, func() {
+	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", defaultForkRunnerImage, func() {
 		t.Errorf("onBuild must not fire when image already exists")
 	})
 	if err != nil {
@@ -2458,7 +2458,7 @@ func TestManager_buildRunnerImageIfMissing_buildsWhenMissing(t *testing.T) {
 	h.SetConn(mock)
 	m := &Manager{GhSrVersion: "1.2.3"}
 
-	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", DefaultForkRunnerImage, func() {
+	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", defaultForkRunnerImage, func() {
 		onBuildBeforeBuild = !sawBuild // true only if no build command ran yet
 	})
 	if err != nil {
@@ -2494,7 +2494,7 @@ func TestManager_buildRunnerImageIfMissing_buildErrorWrapsMessage(t *testing.T) 
 	h.SetConn(mock)
 	m := &Manager{GhSrVersion: "1.2.3"}
 
-	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", DefaultForkRunnerImage, nil)
+	built, err := m.buildRunnerImageIfMissing(h, "gh-sr/agentic-runner:2.337.0", defaultForkRunnerImage, nil)
 	if err == nil {
 		t.Fatal("expected error from docker build failure, got nil")
 	}
@@ -2511,10 +2511,10 @@ func TestManager_buildRunnerImageIfMissing_buildErrorWrapsMessage(t *testing.T) 
 
 func TestDockerExecCommand_PlainName(t *testing.T) {
 	t.Parallel()
-	got := DockerExecCommand("gh-sr-myinstance", "sh -c 'echo hi'")
+	got := dockerExecCommand("gh-sr-myinstance", "sh -c 'echo hi'")
 	want := `docker exec "gh-sr-myinstance" sh -c 'echo hi'`
 	if got != want {
-		t.Errorf("DockerExecCommand = %q, want %q", got, want)
+		t.Errorf("dockerExecCommand = %q, want %q", got, want)
 	}
 }
 
@@ -2531,19 +2531,19 @@ func TestDockerExecCommand_NameWithSpecialCharsIsQuoted(t *testing.T) {
 	//   docker exec "evil\"; rm -rf /; \"" echo ok
 	// — the inner double-quotes are escaped, keeping the quoted-name
 	// string intact when handed to the shell.
-	got := DockerExecCommand(`evil"; rm -rf /; "`, "echo ok")
+	got := dockerExecCommand(`evil"; rm -rf /; "`, "echo ok")
 	want := `docker exec "evil\"; rm -rf /; \"" echo ok`
 	if got != want {
-		t.Errorf("DockerExecCommand = %q, want %q", got, want)
+		t.Errorf("dockerExecCommand = %q, want %q", got, want)
 	}
 }
 
 func TestDockerExecCommand_EmptyInnerCmd(t *testing.T) {
 	t.Parallel()
-	got := DockerExecCommand("name", "")
+	got := dockerExecCommand("name", "")
 	want := `docker exec "name" `
 	if got != want {
-		t.Errorf("DockerExecCommand = %q, want %q", got, want)
+		t.Errorf("dockerExecCommand = %q, want %q", got, want)
 	}
 }
 
@@ -2555,7 +2555,7 @@ func TestDockerExecCommand_PrefixMatchesFormerInlineQuoting(t *testing.T) {
 	// for the same input, so future changes to the quoting policy trip
 	// here first instead of as a silent test-suite failure.
 	const name = "gh-sr-myinstance"
-	prefix := DockerExecCommand(name, "")
+	prefix := dockerExecCommand(name, "")
 	const want = `docker exec "gh-sr-myinstance" `
 	if prefix != want {
 		t.Errorf("prefix = %q, want %q (this is the canonical AWF-hygiene inner-Docker prefix)", prefix, want)
@@ -2973,7 +2973,7 @@ func TestProbeDinDContainerReadiness_RunningHealthy(t *testing.T) {
 		},
 	})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3008,7 +3008,7 @@ func TestProbeDinDContainerReadiness_RestartingInnerDown(t *testing.T) {
 		},
 	})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3043,7 +3043,7 @@ func TestProbeDinDContainerReadiness_MissingShortCircuits(t *testing.T) {
 		},
 	})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3086,7 +3086,7 @@ func TestProbeDinDContainerReadiness_UsesOneDockerExecOnHappyPath(t *testing.T) 
 		},
 	})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3112,7 +3112,7 @@ func TestContainerStateStatus_RunningAndTrimmed(t *testing.T) {
 		}
 		return "  running  \n", nil
 	}})
-	state, err := ContainerStateStatus(h, "gh-sr-x")
+	state, err := containerStateStatus(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3138,7 +3138,7 @@ func TestContainerStateStatus_MissingAndEmptyCollapse(t *testing.T) {
 			t.Parallel()
 			h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
 			h.SetConn(&testutil.MockExecutor{RunFn: func(string) (string, error) { return out, nil }})
-			state, err := ContainerStateStatus(h, "gh-sr-x")
+			state, err := containerStateStatus(h, "gh-sr-x")
 			if err != nil {
 				t.Fatalf("err = %v, want nil", err)
 			}
@@ -3157,7 +3157,7 @@ func TestContainerStateStatus_InspectErrorPropagates(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
 	wantErr := errors.New("connection refused")
 	h.SetConn(&testutil.MockExecutor{RunErr: wantErr})
-	state, err := ContainerStateStatus(h, "gh-sr-x")
+	state, err := containerStateStatus(h, "gh-sr-x")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
@@ -3169,7 +3169,7 @@ func TestContainerStateStatus_InspectErrorPropagates(t *testing.T) {
 // TestIsContainerAcceptingJobs pins the acceptance set: only "running" and
 // "restarting" count as up-enough to accept work. Every other Docker state
 // (paused, exited, missing, etc.) must read false. This is the single source
-// of truth that containerAwaitHealthy, ProbeDinDContainerReadiness, and the
+// of truth that containerAwaitHealthy, probeDinDContainerReadiness, and the
 // doctor readiness check all switch on (issue #275).
 func TestIsContainerAcceptingJobs(t *testing.T) {
 	t.Parallel()
@@ -3206,7 +3206,7 @@ func TestProbeDinDContainerReadiness_OtherStateShortCircuits(t *testing.T) {
 		},
 	})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}
@@ -3231,7 +3231,7 @@ func TestProbeDinDContainerReadiness_InspectErrorSurfaces(t *testing.T) {
 	wantErr := errors.New("connection refused")
 	h.SetConn(&testutil.MockExecutor{RunErr: wantErr})
 
-	rep, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+	rep, err := probeDinDContainerReadiness(h, "gh-sr-x")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("err = %v, want %v", err, wantErr)
 	}
@@ -3272,7 +3272,7 @@ func TestProbeDinDContainerReadiness_NormalizesQuotedName(t *testing.T) {
 	}
 	h.SetConn(mock)
 
-	rep, err := ProbeDinDContainerReadiness(h, cname)
+	rep, err := probeDinDContainerReadiness(h, cname)
 	if err != nil {
 		t.Fatalf("err = %v, want nil", err)
 	}

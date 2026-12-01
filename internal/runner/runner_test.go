@@ -158,7 +158,7 @@ func TestManager_Start_OneSshRoundTripPerInstance(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	var buf bytes.Buffer
 	m.Out = &buf
 
@@ -199,7 +199,7 @@ func TestManager_Stop_OneSshRoundTripPerInstance(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	var buf bytes.Buffer
 	m.Out = &buf
 
@@ -258,7 +258,7 @@ func TestManager_Start_InstallsMissingAutostartThenStartsIt(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	var buf bytes.Buffer
 	m.Out = &buf
 	rc := config.RunnerConfig{Name: "ci", Host: "h", Repo: "o/r", Count: 1, Ephemeral: false}
@@ -309,7 +309,7 @@ func TestManager_Stop_UsesAutostartFromCombinedProbe(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ci", Host: "h", Repo: "o/r", Count: 1}
 
 	if err := m.Stop(h, rc); err != nil {

@@ -16,14 +16,14 @@ import (
 	"github.com/an-lee/gh-sr/internal/registry"
 )
 
-// AgenticRunnerImageTag is the local Docker image tag built by gh sr setup.
-const AgenticRunnerImageTag = "gh-sr/agentic-runner"
+// agenticRunnerImageTag is the local Docker image tag built by gh sr setup.
+const agenticRunnerImageTag = "gh-sr/agentic-runner"
 
-// DefaultForkRunnerImage is the base (fork) runner image for the container
+// defaultForkRunnerImage is the base (fork) runner image for the container
 // runner image build, overridable via runners.yml
 // container_runner_image.base_image; pin by digest for reproducible builds.
 // The cache server image default lives in the cache package (cache.DefaultImage).
-const DefaultForkRunnerImage = "ghcr.io/falcondev-oss/actions-runner:2.338.2"
+const defaultForkRunnerImage = "ghcr.io/falcondev-oss/actions-runner:2.338.2"
 
 // Docker image labels stamped at build time (see buildAgenticRunnerImage).
 const (
@@ -37,11 +37,11 @@ const (
 	dockerdStartFailuresFile = "dockerd-start-failures"
 )
 
-// ContainerImageLayoutRevision returns a short hex fingerprint of the embedded
+// containerImageLayoutRevision returns a short hex fingerprint of the embedded
 // container image layout (Dockerfile, apt manifest, entrypoint, job hooks), the
 // fork base image ref, gh-sr CLI version, and the extra apt package + toolcache
 // bake lists. It changes when any of those inputs change.
-func ContainerImageLayoutRevision(ghSrVersion, baseImage string, extraApt []string, toolcache []config.ContainerToolcacheEntry) string {
+func containerImageLayoutRevision(ghSrVersion, baseImage string, extraApt []string, toolcache []config.ContainerToolcacheEntry) string {
 	if ghSrVersion == "" {
 		ghSrVersion = "unknown"
 	}
@@ -85,13 +85,13 @@ func containerRunnerImageExtraSorted(extra []string) []string {
 	return out
 }
 
-// ContainerRunnerImageTag returns the Docker image reference for the container runner
+// containerRunnerImageTag returns the Docker image reference for the container runner
 // built on top of baseImage (e.g. gh-sr/agentic-runner:2.338.0 or
 // gh-sr/agentic-runner:2.338.0-xa1b2c3d when extras or toolcache entries are set).
 // The local tag derives from the base image's tag so a base_image bump in
 // runners.yml produces a new local tag and triggers a rebuild.
-func ContainerRunnerImageTag(baseImage string, extraApt []string, toolcache []config.ContainerToolcacheEntry) string {
-	base := fmt.Sprintf("%s:%s", AgenticRunnerImageTag, baseImageTag(baseImage))
+func containerRunnerImageTag(baseImage string, extraApt []string, toolcache []config.ContainerToolcacheEntry) string {
+	base := fmt.Sprintf("%s:%s", agenticRunnerImageTag, baseImageTag(baseImage))
 	sorted := containerRunnerImageExtraSorted(extraApt)
 	extra := ""
 	if len(sorted) > 0 {
@@ -113,7 +113,7 @@ func ContainerRunnerImageTag(baseImage string, extraApt []string, toolcache []co
 // the file instead of writing it).
 //
 // This 4-column form is the CONTAINER IMAGE LAYOUT REVISION input
-// (ContainerImageLayoutRevision hashes its output): it must stay a pure
+// (containerImageLayoutRevision hashes its output): it must stay a pure
 // function of the config, never of host-side cache state — otherwise every
 // host would fingerprint a different image revision. The build-context file
 // gains a fifth column via containerToolcacheExtraFileWithBlobs instead.
@@ -233,10 +233,10 @@ func containerName(instanceName string) string {
 	return ContainerDockerName(instanceName)
 }
 
-// DockerExecCommand returns a `docker exec <cname> <innerCmd>` shell-safe command
+// dockerExecCommand returns a `docker exec <cname> <innerCmd>` shell-safe command
 // string, with cname wrapped in Go-style double quotes via QuoteContainerName.
 // The trailing space after the quoted name lets callers append the inner command
-// directly (`DockerExecCommand(name, "sh -c '...'")` produces
+// directly (`dockerExecCommand(name, "sh -c '...'")` produces
 // `docker exec "name" sh -c '...'`).
 //
 // This is the canonical helper for "run X inside a known runner container".
@@ -244,7 +244,7 @@ func containerName(instanceName string) string {
 // blocks across internal/agentic and internal/doctor (see issue #251) and the
 // `hostshell.PosixSingleQuote(cname)` blocks in internal/runner/disk.go and
 // internal/runner/environment.go (consolidated via QuoteContainerName).
-func DockerExecCommand(cname, innerCmd string) string {
+func dockerExecCommand(cname, innerCmd string) string {
 	return "docker exec " + QuoteContainerName(cname) + " " + innerCmd
 }
 
@@ -253,7 +253,7 @@ func DockerExecCommand(cname, innerCmd string) string {
 // to docker commands (docker exec, docker inspect, docker start, docker rm, etc.).
 //
 // It is the canonical helper for "container name as a docker CLI shell arg",
-// mirroring DockerExecCommand's quoting style so a single regression test pins
+// mirroring dockerExecCommand's quoting style so a single regression test pins
 // both call shapes. The escape behaviour was verified end-to-end: input
 // `evil"; rm -rf /; "` round-trips as `docker exec "evil\"; rm -rf /; \"" echo ok`.
 //
@@ -265,14 +265,14 @@ func QuoteContainerName(cname string) string {
 	return strconv.Quote(cname)
 }
 
-// ContainerReadinessReport captures the result of a single readiness probe
+// containerReadinessReport captures the result of a single readiness probe
 // against a DinD runner container. The three signals (State / InnerDockerdOK /
 // Registered) together encode the contract that "a healthy DinD runner container
 // is in state running/restarting, has a responsive inner dockerd, and contains
 // a registered actions runner". Callers decide whether to interpret a partial
 // report as a transient (polling) or terminal (one-shot) failure and format
 // their own user-facing messages.
-type ContainerReadinessReport struct {
+type containerReadinessReport struct {
 	// State is the result of `docker inspect --format '{{.State.Status}}'`,
 	// trimmed. Expected values: "running", "restarting", "missing", "" (host
 	// unreachable or the inspect command itself failed), or any other Docker
@@ -289,7 +289,7 @@ type ContainerReadinessReport struct {
 	Registered bool
 }
 
-// ContainerStateStatus probes the runtime state of cname via
+// containerStateStatus probes the runtime state of cname via
 // `docker inspect --format '{{.State.Status}}'`, returning the trimmed status
 // string (e.g. "running", "restarting", "exited"). The probe uses
 // `... || echo missing` so an absent container surfaces as ("missing", nil)
@@ -299,9 +299,9 @@ type ContainerReadinessReport struct {
 //
 // This is the canonical helper for "what state is this container in?" and
 // consolidates the three former inline copies of the inspect probe (see issue
-// #268): ProbeDinDContainerReadiness and the doctor's per-instance hygiene
+// #268): probeDinDContainerReadiness and the doctor's per-instance hygiene
 // gate both switch on its return instead of re-emitting the shell string.
-func ContainerStateStatus(h *host.Host, cname string) (string, error) {
+func containerStateStatus(h *host.Host, cname string) (string, error) {
 	q := QuoteContainerName(cname)
 	out, err := h.Run(fmt.Sprintf(`docker inspect --format '{{.State.Status}}' %s 2>/dev/null || echo missing`, q))
 	if err != nil {
@@ -320,13 +320,13 @@ func ContainerStateStatus(h *host.Host, cname string) (string, error) {
 // gate treats as ready once the inner dockerd responds). It is the single
 // source of truth for the `state == "running" || state == "restarting"`
 // acceptance set that previously appeared inline in containerAwaitHealthy,
-// ProbeDinDContainerReadiness, and the doctor checks (see issue #275). If
+// probeDinDContainerReadiness, and the doctor checks (see issue #275). If
 // Docker gains another transient-OK state, this is the only place to update.
 func IsContainerAcceptingJobs(state string) bool {
 	return state == "running" || state == "restarting"
 }
 
-// ProbeDinDContainerReadiness runs the standard readiness triad against cname
+// probeDinDContainerReadiness runs the standard readiness triad against cname
 // on host h: outer container state + inner dockerd responsive + actions runner
 // registered. It is shared by:
 //   - runner.containerAwaitHealthy (polling gate during Start)
@@ -334,14 +334,14 @@ func IsContainerAcceptingJobs(state string) bool {
 //
 // The error return is non-nil only if the underlying `docker inspect` call
 // itself failed (typically a host-level connection error). A missing container
-// surfaces as State == "missing" with err == nil, because ContainerStateStatus
+// surfaces as State == "missing" with err == nil, because containerStateStatus
 // absorbs the "No such object" exit code into the captured stdout.
-func ProbeDinDContainerReadiness(h *host.Host, cname string) (ContainerReadinessReport, error) {
-	state, err := ContainerStateStatus(h, cname)
+func probeDinDContainerReadiness(h *host.Host, cname string) (containerReadinessReport, error) {
+	state, err := containerStateStatus(h, cname)
 	if err != nil {
-		return ContainerReadinessReport{}, err
+		return containerReadinessReport{}, err
 	}
-	rep := ContainerReadinessReport{State: state}
+	rep := containerReadinessReport{State: state}
 	if !IsContainerAcceptingJobs(state) {
 		return rep, nil
 	}
@@ -355,7 +355,7 @@ func ProbeDinDContainerReadiness(h *host.Host, cname string) (ContainerReadiness
 	// (PR #269), and autostart.Detect (PR #285). Observable contract is
 	// unchanged: "dockerd-ok" sets InnerDockerdOK, "ok" sets Registered,
 	// and either token being absent leaves the corresponding bool false.
-	out, _ := h.Run(DockerExecCommand(cname, `sh -c 'docker info >/dev/null 2>&1 && echo dockerd-ok || echo no
+	out, _ := h.Run(dockerExecCommand(cname, `sh -c 'docker info >/dev/null 2>&1 && echo dockerd-ok || echo no
 test -f /home/runner/.runner && echo ok || echo no'`))
 	// SplitSeq avoids the upfront []string allocation that strings.Split makes
 	// for the entire probe output before iteration. This runs once per Status
@@ -457,7 +457,7 @@ func (m *Manager) setupContainer(h *host.Host, rc config.RunnerConfig) error {
 	}
 
 	if err := EnsureHostDocker(h, m.out(), rc.Name); err != nil {
-		if errors.Is(err, ErrDockerGroupPending) {
+		if errors.Is(err, errDockerGroupPending) {
 			return err
 		}
 		return fmt.Errorf("%s: ensuring host Docker: %w", rc.Name, err)
@@ -755,11 +755,11 @@ func (m *Manager) containerStartStaggerSeconds() int {
 
 // createContainerInstance creates (but does not start) a single runner container
 // instance. The image must already exist. It is the per-instance unit used by both
-// setupContainer and ContainerEnvironment.Provision.
+// setupContainer and containerEnvironment.Provision.
 func (m *Manager) createContainerInstance(h *host.Host, rc config.RunnerConfig, instanceIndex int, instanceName, imageTag string) error {
 	fmt.Fprintf(m.out(), "  %s: creating runner container...\n", instanceName)
 
-	regToken, err := m.GitHub.GetRegistrationTokenScoped(rc.Scope(), rc.ScopeTarget())
+	regToken, err := m.GitHub.getRegistrationTokenScoped(rc.Scope(), rc.ScopeTarget())
 	if err != nil {
 		return fmt.Errorf("getting registration token for %s: %w", instanceName, err)
 	}
@@ -990,7 +990,7 @@ func (m *Manager) removeContainer(h *host.Host, rc config.RunnerConfig, instance
 	if err == nil {
 		// Run inside the container if it's still alive; ignore errors.
 		inner := "su - runner -c " + hostshell.PosixSingleQuote("cd /home/runner && ./config.sh remove --token "+removeTok)
-		_, _ = h.Run(DockerExecCommand(cName, inner+" 2>/dev/null || true"))
+		_, _ = h.Run(dockerExecCommand(cName, inner+" 2>/dev/null || true"))
 	}
 
 	// Single SSH round-trip: docker stop + docker rm -f + state-dir rm -rf.
@@ -1235,14 +1235,14 @@ func containerImageExists(h *host.Host, imageTag string) (bool, error) {
 // API round-trip is needed here and the build works offline.
 func (m *Manager) resolveContainerImageInputs(h *host.Host) (baseImage, imageTag string, err error) {
 	baseImage = m.containerImageBaseImage()
-	imageTag = ContainerRunnerImageTag(baseImage, m.containerImageExtraApt(), m.containerImageToolcache())
+	imageTag = containerRunnerImageTag(baseImage, m.containerImageExtraApt(), m.containerImageToolcache())
 	return baseImage, imageTag, nil
 }
 
 // buildRunnerImageIfMissing checks whether the container runner image with the
 // given tag already exists on h, and builds it via buildAgenticRunnerImage if not.
 // Returns built=true when the image was freshly built, built=false when it was
-// already present. Used by setupContainer and ContainerEnvironment.Provision.
+// already present. Used by setupContainer and containerEnvironment.Provision.
 // rebuildContainerImage intentionally skips the existence check and calls
 // buildAgenticRunnerImage directly so the rebuild path always produces a fresh
 // image. Error wrapping matches the historical call-site messages
@@ -1349,7 +1349,7 @@ func buildAgenticRunnerImage(h *host.Host, imageTag, baseImage, ghSrVersion stri
 	}
 
 	// Build (stamp labels so gh sr status can compare layout to this binary).
-	rev := ContainerImageLayoutRevision(ghSrVersion, baseImage, extraApt, toolcache)
+	rev := containerImageLayoutRevision(ghSrVersion, baseImage, extraApt, toolcache)
 	labelRev := hostshell.PosixSingleQuote(dockerLabelImageRevision + "=" + rev)
 	labelCLI := hostshell.PosixSingleQuote(dockerLabelCLIVersion + "=" + ghSrVersion)
 	buildCmd := fmt.Sprintf(

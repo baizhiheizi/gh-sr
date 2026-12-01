@@ -58,7 +58,7 @@ func TestRemoveNativeCleansServicesAndDirectory(t *testing.T) {
 	h.SetConn(mock)
 
 	var buf bytes.Buffer
-	m := NewManager("")
+	m := newManager("")
 	m.Out = &buf
 	m.GitHub = NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
 
@@ -95,7 +95,7 @@ func TestRemoveNativeDirectoryError(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 
 	err := m.removeNativeDirectory(h, "ci-1")
 	if err == nil || !strings.Contains(err.Error(), "permission denied") {

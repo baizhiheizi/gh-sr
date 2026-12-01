@@ -72,7 +72,7 @@ func readinessMock(t *testing.T, stateAnswer, dockerd, registered string) *testu
 			case strings.Contains(cmd, "docker exec") &&
 				strings.Contains(cmd, "docker info") &&
 				strings.Contains(cmd, "/home/runner/.runner"):
-				// ProbeDinDContainerReadiness's combined inner probe.
+				// probeDinDContainerReadiness's combined inner probe.
 				return dockerd + "\n" + registered + "\n", nil
 			default:
 				t.Errorf("readinessMock: unexpected command reached the host: %s", cmd)
@@ -258,7 +258,7 @@ func TestContainerAwaitHealthy_recoversAfterTransitions(t *testing.T) {
 }
 
 // TestAwaitHealthyOrchestrator_delegatesToContainerAwaitHealthy pins the
-// Environment interface contract: ContainerEnvironment.AwaitHealthy must
+// Environment interface contract: containerEnvironment.AwaitHealthy must
 // delegate to containerAwaitHealthy with the configured timeout and must
 // surface the readiness error verbatim. We assert the deadline-expiry path
 // (readiness triad never satisfied), which distinguishes a real delegation
@@ -267,12 +267,12 @@ func TestAwaitHealthyOrchestrator_delegatesToContainerAwaitHealthy(t *testing.T)
 	mock := readinessMock(t, "running", "no", "ok")
 	h := fakeHost(t, mock)
 
-	// Manager is not needed by AwaitHealthy beyond what NewContainerEnvironment
+	// Manager is not needed by AwaitHealthy beyond what newContainerEnvironment
 	// already requires, but Out must be non-nil to avoid nil-deref in any future
 	// logging additions.
 	m := &Manager{Out: io.Discard}
 	rc := config.RunnerConfig{Name: "aw", Repo: "o/r", Host: "h", Count: 1, RunnerMode: config.RunnerModeContainer}
-	env := m.NewContainerEnvironment(h, rc, 0, "aw-1")
+	env := m.newContainerEnvironment(h, rc, 0, "aw-1")
 
 	start := time.Unix(1_700_000_000, 0)
 	installFakeClock(t, start)
