@@ -89,7 +89,7 @@ func (m *dashboardModel) viewMain() tea.View {
 		b.WriteString(renderIndentedWrapped("Filters: "+strings.Join(filterParts, "  ")+"  — press f to change", avail, helpStyle))
 	}
 
-	if m.busy && m.busyOp != "" {
+	if m.busy {
 		b.WriteString(statusUnknown.Render("  … " + m.busyOp + " in progress"))
 		b.WriteByte('\n')
 	}
