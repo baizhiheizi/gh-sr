@@ -77,7 +77,8 @@ func ExpandHomePath(home, configured, defaultPath string) (string, error) {
 	return home + p[len(homePrefix):], nil
 }
 
-// ResolveStoragePath resolves the host-side storage dir of a service:
+// ResolveStoragePath resolves a configured host-side path — a service's
+// storage dir or a runner's state dir:
 // an empty configuration falls back to defaultPath, and a $HOME-prefixed path
 // is expanded against the remote shell's home directory.
 func ResolveStoragePath(h *host.Host, configured, defaultPath string) (string, error) {

@@ -49,6 +49,7 @@ func newSetupGitHubHTTPServer(t *testing.T, tag, token string) *httptest.Server 
 // Substring probes:
 //   - "docker --version"             → "yes"
 //   - "docker info"                  → "ok"
+//   - "echo $HOME"                   → "/home/u" (state-dir resolve)
 //   - "docker image inspect"         → "yes" (image present, build skipped)
 //   - "docker inspect" (no image)    → "yes" (container present)
 //   - everything else                → ""
@@ -58,6 +59,8 @@ func newSetupContainerMockExecutor() *testutil.MockExecutor {
 			switch {
 			case strings.Contains(cmd, "docker --version"):
 				return "yes", nil
+			case strings.Contains(cmd, "echo $HOME"):
+				return "/home/u\n", nil
 			case strings.Contains(cmd, "docker info"):
 				return "ok", nil
 			case strings.Contains(cmd, "docker image inspect"):

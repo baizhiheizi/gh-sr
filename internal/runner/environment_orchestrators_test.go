@@ -181,6 +181,8 @@ func TestContainerEnvironmentProvision_happyPathIssuesDockerCreate(t *testing.T)
 			case strings.Contains(cmd, "docker create") && strings.Contains(cmd, "--name"):
 				sawCreate = true
 				return "", nil
+			case strings.Contains(cmd, "echo $HOME"):
+				return "/home/u\n", nil
 			default:
 				return "", nil
 			}
