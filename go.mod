@@ -4,7 +4,7 @@ go 1.26.7
 
 require (
 	charm.land/bubbletea/v2 v2.2.0
-	github.com/charmbracelet/lipgloss v1.1.1-0.20250404203927-76690c660834
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/cli/go-gh/v2 v2.17.0
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/crypto v0.59.0
