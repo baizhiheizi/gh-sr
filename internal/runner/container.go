@@ -13,6 +13,7 @@ import (
 	"github.com/an-lee/gh-sr/internal/config"
 	"github.com/an-lee/gh-sr/internal/host"
 	"github.com/an-lee/gh-sr/internal/hostshell"
+	"github.com/an-lee/gh-sr/internal/hostsvc"
 	"github.com/an-lee/gh-sr/internal/registry"
 )
 
@@ -376,17 +377,14 @@ test -f /home/runner/.runner && echo ok || echo no'`))
 // state directory on the host by expanding $HOME to its real value.
 // h.RunnerDir returns a shell-variable string ("$HOME/...") which must not appear
 // inside single quotes in Docker arguments — Docker does not perform shell expansion.
+//
+// The expansion rule is owned by hostsvc (its package doc is the single owner of
+// the remote-home resolve-and-splice rule); this copy previously lacked the
+// empty-$HOME guard, silently splicing "/.gh-sr/runners/<inst>" onto an empty
+// home when `echo $HOME` printed nothing (issue #695). Windows runner dirs
+// ($env:USERPROFILE form) carry no $HOME prefix and pass through unexpanded.
 func resolveAbsoluteRunnerDir(h *host.Host, instanceName string) (string, error) {
-	dir := h.RunnerDir(instanceName)
-	if !strings.HasPrefix(dir, "$HOME") {
-		return dir, nil
-	}
-	out, err := h.Run("echo $HOME")
-	if err != nil {
-		return "", fmt.Errorf("resolving home dir: %w", err)
-	}
-	home := strings.TrimSpace(out)
-	return home + dir[len("$HOME"):], nil
+	return hostsvc.ResolveStoragePath(h, h.RunnerDir(instanceName), "")
 }
 
 // containerRunnerPresent returns true when the Docker container for the instance exists

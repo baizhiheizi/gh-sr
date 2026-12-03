@@ -1718,6 +1718,20 @@ func TestResolveAbsoluteRunnerDir(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			// hostsvc's empty-$HOME guard: without it the splice silently
+			// produced "/.gh-sr/runners/ci-1", a path rooted outside any
+			// home directory (issue #695).
+			name: "empty $HOME errors instead of splicing a /-rooted path",
+			os:   "linux",
+			mockFn: func(cmd string) (string, error) {
+				if cmd == "echo $HOME" {
+					return "\n", nil
+				}
+				return "", nil
+			},
+			wantErr: true,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
