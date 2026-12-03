@@ -135,7 +135,7 @@ func BenchmarkManager_Status(b *testing.B) {
 		Output: "running|gh-sr/agentic-runner:2.320.0|sha256:abc|deadbeef",
 	}
 	h.SetConn(mock)
-	m := NewManager("dev")
+	m := newManager("dev")
 	rc := config.RunnerConfig{
 		Name:       "ci",
 		Repo:       "o/r",

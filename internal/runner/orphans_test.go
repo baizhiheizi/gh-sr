@@ -72,7 +72,7 @@ func TestCleanupOrphanInstanceDryRun(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
-	m := NewManager("")
+	m := newManager("")
 	plan, err := m.CleanupOrphanInstance(h, "old-1", true)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestPlanOrphanCleanup_RejectsInvalidInstance(t *testing.T) {
 			}
 			h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 			h.SetConn(mock)
-			m := NewManager("")
+			m := newManager("")
 			_, err := m.PlanOrphanCleanup(h, tc.instance)
 			if err == nil {
 				t.Fatalf("expected error for %q, got nil", tc.instance)
@@ -273,7 +273,7 @@ func TestPlanOrphanCleanup_Windows(t *testing.T) {
 			}
 			h := host.NewHost("win", config.HostConfig{OS: "windows", Addr: "local"})
 			h.SetConn(mock)
-			m := NewManager("")
+			m := newManager("")
 			plan, err := m.PlanOrphanCleanup(h, "ci-win-1")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -327,7 +327,7 @@ func TestPlanOrphanCleanup_Darwin(t *testing.T) {
 			}
 			h := host.NewHost("mac", config.HostConfig{OS: "darwin", Addr: "local"})
 			h.SetConn(mock)
-			m := NewManager("")
+			m := newManager("")
 			plan, err := m.PlanOrphanCleanup(h, "ci-mac-1")
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -362,7 +362,7 @@ func TestPlanOrphanCleanup_NonLinux_PropagatesErrors(t *testing.T) {
 		}
 		h := host.NewHost("win", config.HostConfig{OS: "windows", Addr: "local"})
 		h.SetConn(mock)
-		m := NewManager("")
+		m := newManager("")
 		_, err := m.PlanOrphanCleanup(h, "ci-win-1")
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("err = %v, want %v", err, sentinel)
@@ -385,7 +385,7 @@ func TestPlanOrphanCleanup_NonLinux_PropagatesErrors(t *testing.T) {
 		}
 		h := host.NewHost("win", config.HostConfig{OS: "windows", Addr: "local"})
 		h.SetConn(mock)
-		m := NewManager("")
+		m := newManager("")
 		_, err := m.PlanOrphanCleanup(h, "ci-win-1")
 		if !errors.Is(err, sentinel) {
 			t.Fatalf("err = %v, want %v", err, sentinel)
@@ -410,7 +410,7 @@ func TestCleanupOrphanInstance_NothingToDo(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
-	m := NewManager("")
+	m := newManager("")
 	plan, err := m.CleanupOrphanInstance(h, "ci-clean-1", false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -449,7 +449,7 @@ func TestCleanupOrphanInstance_RemovesAutostartAndDirectory(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
-	m := NewManager("")
+	m := newManager("")
 	plan, err := m.CleanupOrphanInstance(h, "ci-clean-1", false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -496,7 +496,7 @@ func TestCleanupOrphanInstance_PropagatesRemoveDirTreeError(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
-	m := NewManager("")
+	m := newManager("")
 	_, err := m.CleanupOrphanInstance(h, "ci-clean-1", false)
 	if err == nil {
 		t.Fatalf("expected error from removeDirTree, got nil")
@@ -523,7 +523,7 @@ func TestCleanupOrphanInstance_RejectsInvalidInstance(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
 	h.SetConn(mock)
-	m := NewManager("")
+	m := newManager("")
 	_, err := m.CleanupOrphanInstance(h, "ci;1", false)
 	if err == nil {
 		t.Fatalf("expected error for invalid instance, got nil")

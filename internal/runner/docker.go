@@ -12,14 +12,14 @@ import (
 
 const dockerGetURL = "https://get.docker.com"
 
-// ErrDockerGroupPending indicates Docker was freshly installed and the SSH user
+// errDockerGroupPending indicates Docker was freshly installed and the SSH user
 // was added to the docker group; setup must be re-run so a new SSH session picks
 // up group membership before image build.
-var ErrDockerGroupPending = errors.New("docker installed; re-run setup after docker group membership is active")
+var errDockerGroupPending = errors.New("docker installed; re-run setup after docker group membership is active")
 
 // EnsureHostDocker verifies Docker CLI and daemon access on Linux before container
 // setup. When the CLI is missing it installs via get.docker.com. After a fresh
-// install on a non-root SSH session it returns ErrDockerGroupPending (Option B).
+// install on a non-root SSH session it returns errDockerGroupPending (Option B).
 func EnsureHostDocker(h *host.Host, w io.Writer, runnerName string) error {
 	if h == nil || h.OS != "linux" {
 		return nil
@@ -86,7 +86,7 @@ func sshUserIsRoot(h *host.Host) bool {
 }
 
 // ensureDockerGroupAccess adds the SSH user to the docker group when they cannot
-// access the socket, then returns ErrDockerGroupPending for a setup re-run.
+// access the socket, then returns errDockerGroupPending for a setup re-run.
 func ensureDockerGroupAccess(h *host.Host, w io.Writer, runnerName string) error {
 	if sshUserIsRoot(h) {
 		return fmt.Errorf("docker CLI is installed but docker info failed as root; check that the Docker daemon is running")
@@ -120,7 +120,7 @@ func installHostDocker(h *host.Host, w io.Writer, runnerName string) error {
 	if h.SSHUser() == "" {
 		fmt.Fprintln(w, "  Docker installed.")
 		fmt.Fprintln(w, "  "+dockerGroupPendingMessage(runnerName))
-		return ErrDockerGroupPending
+		return errDockerGroupPending
 	}
 	return addSSHTUserToDockerGroup(h, w, runnerName,
 		"  Docker installed and ", "added to",
@@ -139,13 +139,13 @@ func dockerGroupPendingMessage(runnerName string) string {
 
 // addSSHTUserToDockerGroup runs `usermod -aG docker <sshUser>` on the host,
 // prints the standard "<lead><user> <verb> the docker group." announcement,
-// appends the pending-re-run message, and returns ErrDockerGroupPending.
+// appends the pending-re-run message, and returns errDockerGroupPending.
 //
 // This is the canonical docker-group-add helper extracted from
 // `ensureDockerGroupAccess` (the post-install permission-denied retry path)
 // and the non-root tail of `installHostDocker` (the fresh-install path).
 // The two sites previously duplicated the `sudoPrelude() + usermod` snippet,
-// the announcement print, and the pending-message + ErrDockerGroupPending
+// the announcement print, and the pending-message + errDockerGroupPending
 // return. The duplication had already drifted — the empty-sshUser branch
 // returned permissionDeniedError on the retry path and silently skipped on
 // the fresh-install path; the usermod-failure error was wrapped differently.
@@ -176,7 +176,7 @@ func addSSHTUserToDockerGroup(h *host.Host, w io.Writer, runnerName, lead, verb 
 	}
 	fmt.Fprintf(w, "%s%s %s the docker group.\n", lead, sshUser, verb)
 	fmt.Fprintln(w, "  "+dockerGroupPendingMessage(runnerName))
-	return ErrDockerGroupPending
+	return errDockerGroupPending
 }
 
 func ensureCurlForDockerScript() string {

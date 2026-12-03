@@ -7,11 +7,11 @@ import (
 	"github.com/an-lee/gh-sr/internal/host"
 )
 
-// TestContainerEnvironmentImplementsInterface ensures ContainerEnvironment satisfies
+// TestContainerEnvironmentImplementsInterface ensures containerEnvironment satisfies
 // the Environment interface (so future backends can be substituted).
 func TestContainerEnvironmentImplementsInterface(t *testing.T) {
 	t.Parallel()
-	var _ Environment = (*ContainerEnvironment)(nil)
+	var _ Environment = (*containerEnvironment)(nil)
 }
 
 func TestNewContainerEnvironment(t *testing.T) {
@@ -26,7 +26,7 @@ func TestNewContainerEnvironment(t *testing.T) {
 		Profile:    "agentic",
 		RunnerMode: config.RunnerModeContainer,
 	}
-	env := m.NewContainerEnvironment(h, rc, 1, "agentic-2")
+	env := m.newContainerEnvironment(h, rc, 1, "agentic-2")
 	if env.Kind() != config.RunnerModeContainer {
 		t.Errorf("Kind() = %q, want %q", env.Kind(), config.RunnerModeContainer)
 	}

@@ -3,10 +3,10 @@ package runner
 import _ "embed"
 
 //go:embed svc.sh
-var SVCShContent string
+var svcShContent string
 
 //go:embed actions.runner.service.template
-var ServiceTemplateContent string
+var serviceTemplateContent string
 
 //go:embed agentic-runner-image/Dockerfile
 var agenticRunnerDockerfile string

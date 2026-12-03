@@ -140,7 +140,7 @@ func (g *GitHubClient) fetchToken(scope, target, endpoint, opLabel, emptyHint st
 	return tok.Token, nil
 }
 
-func (g *GitHubClient) GetRegistrationTokenScoped(scope, target string) (string, error) {
+func (g *GitHubClient) getRegistrationTokenScoped(scope, target string) (string, error) {
 	return g.fetchToken(scope, target, "runners/registration-token", "registration", "check GitHub token and repo admin access")
 }
 
@@ -169,7 +169,7 @@ func (g *GitHubClient) ListRunnersScoped(scope, target string) ([]GitHubRunner, 
 	return all, nil
 }
 
-func (g *GitHubClient) DeleteRunnerScoped(scope, target string, runnerID int64) error {
+func (g *GitHubClient) deleteRunnerScoped(scope, target string, runnerID int64) error {
 	url := g.actionsURL(scope, target, fmt.Sprintf("runners/%d", runnerID))
 	req, err := http.NewRequest("DELETE", url, nil)
 	if err != nil {

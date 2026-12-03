@@ -341,7 +341,7 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 			}
 		}
 
-		regToken, err := m.GitHub.GetRegistrationTokenScoped(rc.Scope(), rc.ScopeTarget())
+		regToken, err := m.GitHub.getRegistrationTokenScoped(rc.Scope(), rc.ScopeTarget())
 		if err != nil {
 			return err
 		}
@@ -362,14 +362,14 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 		// Deploy svc.sh and runsvc.sh for systemd-based service management on Linux.
 		if h.OS == "linux" {
 			// Deploy svc.sh to the runner directory
-			if err := hostshell.WriteRemoteBytes(h, dir+"/svc.sh", []byte(SVCShContent)); err != nil {
+			if err := hostshell.WriteRemoteBytes(h, dir+"/svc.sh", []byte(svcShContent)); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to deploy svc.sh: %v\n", name, err)
 			} else {
 				h.Run(fmt.Sprintf("chmod +x %s/svc.sh", dir))
 			}
 
 			// Deploy the systemd service template
-			if err := hostshell.WriteRemoteBytes(h, dir+"/bin/actions.runner.service.template", []byte(ServiceTemplateContent)); err != nil {
+			if err := hostshell.WriteRemoteBytes(h, dir+"/bin/actions.runner.service.template", []byte(serviceTemplateContent)); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to deploy service template: %v\n", name, err)
 			}
 

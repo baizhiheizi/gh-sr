@@ -33,7 +33,7 @@ func TestGitHubClient_GetRegistrationToken(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	tok, err := g.GetRegistrationTokenScoped("repo", "o/r")
+	tok, err := g.getRegistrationTokenScoped("repo", "o/r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestGitHubClient_GetRegistrationToken_errors(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	_, err := g.GetRegistrationTokenScoped("repo", "o/r")
+	_, err := g.getRegistrationTokenScoped("repo", "o/r")
 	if err == nil || !strings.Contains(err.Error(), "HTTP") {
 		t.Fatalf("expected HTTP error: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestGitHubClient_GetRegistrationToken_errors(t *testing.T) {
 	defer ts2.Close()
 
 	g2 := NewGitHubClientWithHTTP("pat", ts2.Client(), ts2.URL)
-	_, err = g2.GetRegistrationTokenScoped("repo", "o/r")
+	_, err = g2.getRegistrationTokenScoped("repo", "o/r")
 	if err == nil || !strings.Contains(err.Error(), "empty registration token") {
 		t.Fatalf("expected empty token error: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestGitHubClient_DeleteRunner(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	if err := g.DeleteRunnerScoped("repo", "o/r", 42); err != nil {
+	if err := g.deleteRunnerScoped("repo", "o/r", 42); err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodDelete {
@@ -171,7 +171,7 @@ func TestGitHubClient_DeleteRunner_errorStatus(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	err := g.DeleteRunnerScoped("repo", "o/r", 1)
+	err := g.deleteRunnerScoped("repo", "o/r", 1)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 400") {
 		t.Fatalf("expected 400: %v", err)
 	}
@@ -205,7 +205,7 @@ func TestGitHubClient_GetRegistrationTokenScoped_org(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	tok, err := g.GetRegistrationTokenScoped("org", "my-org")
+	tok, err := g.getRegistrationTokenScoped("org", "my-org")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestGitHubClient_DeleteRunnerScoped_org(t *testing.T) {
 	defer ts.Close()
 
 	g := NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-	if err := g.DeleteRunnerScoped("org", "my-org", 42); err != nil {
+	if err := g.deleteRunnerScoped("org", "my-org", 42); err != nil {
 		t.Fatal(err)
 	}
 	if method != http.MethodDelete {

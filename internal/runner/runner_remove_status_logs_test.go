@@ -74,7 +74,7 @@ func TestManagerRemove_dispatchesToRemoveNativeForEachInstance(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Addr: "local", Arch: "amd64"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	m.GitHub = NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
 
 	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Host: "h", Count: 3}
@@ -211,7 +211,7 @@ func TestManagerStatus_nativeIteratesAllInstances(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Host: "h", Count: 2}
 
 	statuses, err := m.Status(h, rc)
@@ -264,13 +264,13 @@ func TestManagerStatus_nativeIteratesAllInstances(t *testing.T) {
 // for the container dispatch path: each RunnerStatus carries
 // Local + ContainerImage + ContainerImageRevision via containerLocalStatusImageAndRevision,
 // and ContainerImageBuild is computed via formatContainerImageBuild against
-// the hoisted ContainerImageLayoutRevision expected value. We verify both
+// the hoisted containerImageLayoutRevision expected value. We verify both
 // the matching ("ok (<rev>)") and stale ("stale (<rev>)") branches in one
 // run by returning two different revisions for two instances.
 func TestManagerStatus_containerPopulatesImageAndBuild(t *testing.T) {
 	t.Parallel()
 
-	// Pin GhSrVersion + default base + no extra apt so ContainerImageLayoutRevision
+	// Pin GhSrVersion + default base + no extra apt so containerImageLayoutRevision
 	// is stable across the two instances (and we can assert the exact
 	// expected value). Compute it once before wiring the mock so the
 	// RunFn closure can drive instance 1 with the matching revision
@@ -280,7 +280,7 @@ func TestManagerStatus_containerPopulatesImageAndBuild(t *testing.T) {
 		GhSrVersion: "1.2.3",
 		Out:         io.Discard,
 	}
-	expected := ContainerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
+	expected := containerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
 	mock := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			// containerLocalStatusOneShot runs its full pipeline as one
@@ -425,7 +425,7 @@ func TestManagerLogs_dispatchesToLogsNative(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Host: "h", Count: 1}
 
 	got, err := m.Logs(h, rc, "ci-1")
@@ -455,7 +455,7 @@ func TestManagerLogs_dispatchesToLogsContainer(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{
 		Name:       "aw",
 		Repo:       "o/r",
@@ -487,7 +487,7 @@ func TestManagerLogs_propagatesContainerLogsError(t *testing.T) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
 	h.SetConn(mock)
 
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{
 		Name:       "aw",
 		Repo:       "o/r",

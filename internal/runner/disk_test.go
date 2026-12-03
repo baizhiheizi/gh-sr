@@ -372,7 +372,7 @@ func TestRemoveDirTree_posixPropagatesRunnerError(t *testing.T) {
 // to flag the instance as orphan; --include-orphans opts in.
 func TestPruneInstance_orphanIncludeOrphans_noAutostart(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
 		// Autostart helpers probe for known service names; return "no" so
 		// the uninstall skip-path is taken.
@@ -441,7 +441,7 @@ func TestPOSIXScripts_includeSetE(t *testing.T) {
 
 func TestPruneInstance_skipsBusy(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	h := diskMockHost("linux", &testutil.MockExecutor{})
 	rc := config.RunnerConfig{Name: "ci", Count: 1}
 	res := m.PruneInstance(h, "host1", "ci-1", &rc, true, PruneOptions{})
@@ -452,7 +452,7 @@ func TestPruneInstance_skipsBusy(t *testing.T) {
 
 func TestPruneInstance_clearWorkTemp_dryRun(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{}
 	h := diskMockHost("linux", mock)
 	rc := config.RunnerConfig{Name: "ci", Count: 1}
@@ -470,7 +470,7 @@ func TestPruneInstance_clearWorkTemp_dryRun(t *testing.T) {
 
 func TestPruneInstance_defaultKeepsDockerCache(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{}
 	h := diskMockHost("linux", mock)
 	rc := config.RunnerConfig{Name: "ci", Count: 1, Profile: "agentic"}
@@ -484,7 +484,7 @@ func TestPruneInstance_defaultKeepsDockerCache(t *testing.T) {
 
 func TestPruneInstance_pruneCacheIncludesDockerPrune(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{}
 	h := diskMockHost("linux", mock)
 	rc := config.RunnerConfig{Name: "ci", Count: 1, Profile: "agentic"}
@@ -527,7 +527,7 @@ func TestPruneInnerDockerCache_innerDockerDown(t *testing.T) {
 			return "", errors.New("exit status 1: inner dockerd not responding in gh-sr-my-1; skipped cache prune")
 		},
 	})
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ag", Count: 1, Profile: "agentic"}
 	res := m.PruneInstance(h, "host1", "ci-1", &rc, false, PruneOptions{PruneCache: true})
 	if res.Err == nil {
@@ -559,7 +559,7 @@ func TestPruneInnerDockerCache_happyPath(t *testing.T) {
 			return "", nil
 		},
 	})
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ag", Count: 1, Profile: "agentic"}
 	res := m.PruneInstance(h, "host1", "ci-1", &rc, false, PruneOptions{PruneCache: true})
 	if res.Err != nil {
@@ -602,7 +602,7 @@ func TestPruneInnerDockerCache_probeError(t *testing.T) {
 			return "", errors.New("ssh: connection reset")
 		},
 	})
-	m := NewManager("")
+	m := newManager("")
 	rc := config.RunnerConfig{Name: "ag", Count: 1, Profile: "agentic"}
 	res := m.PruneInstance(h, "host1", "ci-1", &rc, false, PruneOptions{PruneCache: true})
 	if res.Err == nil {
@@ -742,7 +742,7 @@ func TestClearWorkTempPOSIX_nativePruneCache_skipsPruneBlock(t *testing.T) {
 
 // TestClearWorkTempPOSIX_containerPruneCache_wrapsPruneScriptInSh_c pins
 // the 2026-08-17 safety property that the folded prune block wraps the inner
-// prune script in `sh -c '…'`. Without the sh -c boundary, DockerExecCommand
+// prune script in `sh -c '…'`. Without the sh -c boundary, dockerExecCommand
 // concatenates `docker exec <name> <multi-line-script>` and the host-side
 // shell (which is parsing clearWorkTempPOSIX) consumes the if/then/fi
 // branches and the `docker system prune` line itself, running them against
@@ -828,7 +828,7 @@ func TestRemoveDirTreePOSIX_usesSharedEscalationHelpers(t *testing.T) {
 
 func TestPruneInstance_neverTouchesRunnerRegistration(t *testing.T) {
 	t.Parallel()
-	m := NewManager("")
+	m := newManager("")
 	mock := &testutil.MockExecutor{Responses: []string{""}}
 	h := diskMockHost("linux", mock)
 	rc := config.RunnerConfig{Name: "ci", Count: 1}

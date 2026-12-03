@@ -22,7 +22,7 @@ import (
 // cfg may be nil, in which case all derived fields take their zero values
 // (native-only and unit-test contexts).
 func NewManagerFromConfig(pat string, cfg *config.Config) *Manager {
-	m := NewManager(pat)
+	m := newManager(pat)
 	if m == nil || cfg == nil {
 		return m
 	}

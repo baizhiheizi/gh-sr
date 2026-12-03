@@ -179,7 +179,7 @@ func benchmarkManagerStatusRoundTrips(b *testing.B, mode string, count int, forc
 		Count:      count,
 		RunnerMode: mode,
 	}
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	b.ReportAllocs()
 	b.ResetTimer()

@@ -285,7 +285,7 @@ func TestManagerStatusBatchNative(t *testing.T) {
 			return "", nil
 		}}
 		h := batchTestHost(mock)
-		mgr := NewManager("")
+		mgr := newManager("")
 
 		statuses, err := mgr.Status(h, batchTestRC(count))
 		if err != nil {
@@ -313,7 +313,7 @@ func TestManagerStatusBatchNativeVersionDash(t *testing.T) {
 		return nativeStatusBatchTag + "1|stopped|\n", nil
 	}}
 	h := batchTestHost(mock)
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	statuses, err := mgr.Status(h, batchTestRC(1))
 	if err != nil {
@@ -338,7 +338,7 @@ func TestManagerStatusBatchFallback(t *testing.T) {
 		return nativeStatusMock(cmd)
 	}}
 	h := batchTestHost(mock)
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	statuses, err := mgr.Status(h, batchTestRC(2))
 	if err != nil {
@@ -370,7 +370,7 @@ func TestManagerStatusBatchMalformedOutputFallsBack(t *testing.T) {
 		return nativeStatusMock(cmd)
 	}}
 	h := batchTestHost(mock)
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	statuses, err := mgr.Status(h, batchTestRC(2))
 	if err != nil {
@@ -401,7 +401,7 @@ func TestManagerStatusBatchContainer(t *testing.T) {
 		return "", nil
 	}}
 	h := batchTestHost(mock)
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	statuses, err := mgr.Status(h, rc)
 	if err != nil {
@@ -447,7 +447,7 @@ func TestManagerStatusNonLinuxSkipsBatch(t *testing.T) {
 		return "S\nU\nV" + statusScenarioVersion + "\n", nil
 	}}
 	h.SetConn(mock)
-	mgr := NewManager("")
+	mgr := newManager("")
 
 	if _, err := mgr.Status(h, batchTestRC(1)); err != nil {
 		t.Fatal(err)

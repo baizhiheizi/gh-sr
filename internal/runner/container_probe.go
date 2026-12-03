@@ -34,8 +34,8 @@ type ContainerHostProbe struct {
 // every container-mode runner:
 //
 //	state-dir resolve + marker -> 2 round-trips (echo $HOME + test -f)
-//	ContainerStateStatus        -> 1 round-trip (docker inspect)
-//	ProbeDinDContainerReadiness -> 1 round-trip (docker exec)
+//	containerStateStatus        -> 1 round-trip (docker inspect)
+//	probeDinDContainerReadiness -> 1 round-trip (docker exec)
 //
 // That is four round-trips per instance, so a 12-container host spent ~48
 // SSH round-trips on one doctor check — and each round-trip is a full

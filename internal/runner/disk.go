@@ -11,8 +11,8 @@ import (
 	"github.com/an-lee/gh-sr/internal/hostshell"
 )
 
-// DiskWarnThresholdGiB is the doctor warning threshold for runner state directories.
-const DiskWarnThresholdGiB = 50
+// diskWarnThresholdGiB is the doctor warning threshold for runner state directories.
+const diskWarnThresholdGiB = 50
 
 // DiskUsageEntry reports disk consumption for one runner instance directory.
 type DiskUsageEntry struct {
@@ -48,9 +48,9 @@ type PruneResult struct {
 	Err      error
 }
 
-// DiskWarnThresholdBytes is DiskWarnThresholdGiB as bytes.
+// DiskWarnThresholdBytes is diskWarnThresholdGiB as bytes.
 func DiskWarnThresholdBytes() int64 {
-	return int64(DiskWarnThresholdGiB) * 1024 * 1024 * 1024
+	return int64(diskWarnThresholdGiB) * 1024 * 1024 * 1024
 }
 
 // SafeRunnerInstanceName reports whether name is safe to embed in remote shell paths.
@@ -103,7 +103,7 @@ func posixScriptHeader(instance string) string {
 // gracefully when the inner command never runs.
 func containerEscalation(containerName, shellCmd string) string {
 	q := QuoteContainerName(containerName)
-	execCmd := DockerExecCommand(containerName, "sh -c "+hostshell.PosixSingleQuote(shellCmd))
+	execCmd := dockerExecCommand(containerName, "sh -c "+hostshell.PosixSingleQuote(shellCmd))
 	return fmt.Sprintf(`
 if command -v docker >/dev/null 2>&1; then
   if ! docker inspect --format='{{.State.Running}}' %s 2>/dev/null | grep -q true; then
@@ -650,7 +650,7 @@ fi
 // <name>: failed" line keeps the pre-fold wrapper prefix reachable to
 // callers and tests that pattern-match on it.
 //
-// The inner script is wrapped in `sh -c '<script>'` because DockerExecCommand
+// The inner script is wrapped in `sh -c '<script>'` because dockerExecCommand
 // only concatenates `docker exec <name> ` — it does not wrap raw multi-line
 // shell scripts. Without the sh -c boundary the host-side shell (which is
 // parsing the surrounding clearWorkTempPOSIX script) would consume the
@@ -664,7 +664,7 @@ func pruneInnerDockerCacheExec(containerName string) string {
 	q := QuoteContainerName(containerName)
 	innerCmd := "sh -c " + hostshell.PosixSingleQuote(pruneInnerDockerCacheScript(containerName))
 	return fmt.Sprintf(`%s || { echo "inner docker cache prune in %s: failed" >&2; exit 1; }`,
-		DockerExecCommand(containerName, innerCmd), q)
+		dockerExecCommand(containerName, innerCmd), q)
 }
 
 func removeDirTree(h *host.Host, instance string) error {

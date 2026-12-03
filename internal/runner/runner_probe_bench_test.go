@@ -21,7 +21,7 @@ func BenchmarkProbeDinDContainerReadiness(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+		_, err := probeDinDContainerReadiness(h, "gh-sr-x")
 		if err != nil {
 			b.Fatal(err)
 		}
@@ -39,7 +39,7 @@ func BenchmarkProbeDinDContainerReadiness_InnerDown(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, err := ProbeDinDContainerReadiness(h, "gh-sr-x")
+		_, err := probeDinDContainerReadiness(h, "gh-sr-x")
 		if err != nil {
 			b.Fatal(err)
 		}
