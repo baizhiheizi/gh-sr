@@ -487,6 +487,12 @@ func TestUpdate_globalMenu(t *testing.T) {
 		if !m.busy {
 			t.Error("editor must be armed for an existing config file")
 		}
+		if m.busyOp != "edit" {
+			t.Errorf("busyOp = %q, want edit", m.busyOp)
+		}
+		if m.toast != "" {
+			t.Errorf("arming the editor must clear the toast, got %q", m.toast)
+		}
 		if cmd == nil {
 			t.Error("editor entry must return its exec cmd")
 		}
@@ -500,6 +506,9 @@ func TestUpdate_globalMenu(t *testing.T) {
 		cmd := sendKey(m, keyNamed(tea.KeyEnter))
 		if !m.busy {
 			t.Error("editor must be armed after ensureEnvFile bootstrap")
+		}
+		if m.busyOp != "edit-env" {
+			t.Errorf("busyOp = %q, want edit-env", m.busyOp)
 		}
 		if cmd == nil {
 			t.Error("editor entry must return its exec cmd")
@@ -1078,4 +1087,101 @@ func TestView_panels(t *testing.T) {
 		})
 		assert(t, m3, []string{"Host Metrics", "1 host", "alpha", "r: refresh"})
 	})
+	t.Run("main busy editor line", func(t *testing.T) {
+		t.Parallel()
+		// busy now always carries a busyOp (beginBusy owns the preamble),
+		// so the editor entries render their "in progress" line like every
+		// other op instead of relying on the view's old busyOp guard.
+		m := build(t, func(m *dashboardModel) { m.busy, m.busyOp = true, "edit" })
+		assert(t, m, []string{"edit in progress"})
+	})
+}
+
+// TestMenuNavigate pins the esc/j/k handler the three menu panels funnel
+// through: esc exits to the main panel with a reset cursor, j/down and
+// k/up clamp against n, and any other key is reported as unhandled so the
+// panel keeps its enter-only handling.
+func TestMenuNavigate(t *testing.T) {
+	t.Parallel()
+	t.Run("esc exits to main and resets the cursor", func(t *testing.T) {
+		t.Parallel()
+		for _, key := range []tea.KeyPressMsg{keyNamed(tea.KeyEscape)} {
+			m := updateTestModel(t)
+			m.panel = panelGlobalMenu
+			m.menuCursor = 3
+			if m.menuNavigate(key.String(), len(globalMenuLabels)) {
+				if m.panel != panelMain || m.menuCursor != 0 {
+					t.Errorf("esc moved to panel=%v cursor=%d, want panelMain/0", m.panel, m.menuCursor)
+				}
+			} else {
+				t.Error("esc must be reported as handled")
+			}
+		}
+	})
+	t.Run("j/down and k/up clamp against n", func(t *testing.T) {
+		t.Parallel()
+		const n = 3
+		for _, key := range []string{"j", "down"} {
+			m := updateTestModel(t)
+			m.panel = panelActionMenu
+			if !m.menuNavigate(key, n) {
+				t.Errorf("%q must be reported as handled", key)
+			}
+			for i := 0; i < 10; i++ {
+				m.menuNavigate(key, n)
+			}
+			if m.menuCursor != n-1 {
+				t.Errorf("%q overshoot left cursor = %d, want %d", key, m.menuCursor, n-1)
+			}
+		}
+		for _, key := range []string{"k", "up"} {
+			m := updateTestModel(t)
+			m.menuCursor = 2
+			for i := 0; i < 10; i++ {
+				m.menuNavigate(key, n)
+			}
+			if m.menuCursor != 0 {
+				t.Errorf("%q undershoot left cursor = %d, want 0", key, m.menuCursor)
+			}
+		}
+	})
+	t.Run("other keys are unhandled", func(t *testing.T) {
+		t.Parallel()
+		m := updateTestModel(t)
+		m.panel = panelFilterMenu
+		m.menuCursor = 1
+		for _, key := range []string{"enter", "q", "r", "h"} {
+			if m.menuNavigate(key, len(filterMenuLabels)) {
+				t.Errorf("%q must be reported as unhandled", key)
+			}
+			if m.menuCursor != 1 || m.panel != panelFilterMenu {
+				t.Errorf("unhandled key %q moved panel=%v cursor=%d", key, m.panel, m.menuCursor)
+			}
+		}
+	})
+}
+
+// TestRunnerOpsTable pins the invariant between the action menu's labels
+// and the dispatch table: every runner op entry is a table row with a
+// non-nil function and a unique name, and the two explicit entries
+// (logs, remove) complete the label list.
+func TestRunnerOpsTable(t *testing.T) {
+	t.Parallel()
+	if len(runnerOps)+2 != len(actionMenuLabels) {
+		t.Fatalf("len(runnerOps)=%d + logs/remove = %d, want len(actionMenuLabels)=%d",
+			len(runnerOps), len(runnerOps)+2, len(actionMenuLabels))
+	}
+	seen := make(map[string]bool, len(runnerOps))
+	for i, op := range runnerOps {
+		if op.name == "" {
+			t.Errorf("runnerOps[%d] has an empty busy-op name", i)
+		}
+		if seen[op.name] {
+			t.Errorf("runnerOps[%d] duplicates busy-op name %q", i, op.name)
+		}
+		seen[op.name] = true
+		if op.fn == nil {
+			t.Errorf("runnerOps[%d] (%s) has a nil op function", i, op.name)
+		}
+	}
 }

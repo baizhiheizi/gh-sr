@@ -153,6 +153,23 @@ var (
 	filterMenuLabels = []string{"Filter by host…", "Filter by repo…", "Clear all filters"}
 )
 
+// runnerOps table-drives the action menu's runner-op entries: one row per
+// label up to len(runnerOps), each pairing the busy-op name with the ops
+// function invoked on enter — the same uniform signature runRunnerCmd in
+// cmd/gh-sr already wraps. The two trailing action-menu entries (logs,
+// remove) keep explicit cases in updateActionMenu because they diverge in
+// msg type (logLoadedMsg) or run no op at all (remove asks first).
+var runnerOps = []struct {
+	name string
+	fn   func(io.Writer, *config.Config, *runner.Manager, string, string, []string) error
+}{
+	{"setup", ops.Setup},
+	{"up", ops.Up},
+	{"down", ops.Down},
+	{"restart", ops.Restart},
+	{"update", ops.Update},
+}
+
 func RunDashboard(sess *session.Session, opts DashboardOpts) error {
 	mgr, err := sess.Manager(io.Discard)
 	if err != nil {
@@ -251,10 +268,21 @@ func (m *dashboardModel) hostForSelectedAction() string {
 	return ""
 }
 
-func (m *dashboardModel) runOp(name string, fn func() error) tea.Cmd {
+// beginBusy arms the busy state shared by every long-running entry: the
+// opDoneMsg ops go through runOp, while the dispatch cases whose commands
+// return a different msg type (logs, doctor, validate) and the two
+// editors funnel their preamble through here. Centralizing keeps one
+// owner of busy/busyOp/toast — earlier inline copies had already diverged
+// (the editor cases set busy without busyOp, forcing a defensive guard
+// into the view renderer).
+func (m *dashboardModel) beginBusy(op string) {
 	m.busy = true
-	m.busyOp = name
+	m.busyOp = op
 	m.toast = ""
+}
+
+func (m *dashboardModel) runOp(name string, fn func() error) tea.Cmd {
+	m.beginBusy(name)
 	return func() tea.Msg {
 		return opDoneMsg{op: name, err: fn()}
 	}
@@ -473,65 +501,35 @@ func (m *dashboardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *dashboardModel) updateActionMenu(key string) tea.Cmd {
-	switch key {
-	case "esc":
-		m.panel = panelMain
-		m.menuCursor = 0
+	if m.menuNavigate(key, len(actionMenuLabels)) {
 		return nil
-	case "j", "down":
-		if m.menuCursor < len(actionMenuLabels)-1 {
-			m.menuCursor++
-		}
-	case "k", "up":
-		if m.menuCursor > 0 {
-			m.menuCursor--
-		}
+	}
+	switch key {
 	case "enter":
 		inst, ok := m.selectedInstance()
 		if !ok {
 			m.panel = panelMain
 			return nil
 		}
-		nameArgs := []string{inst}
 		hostF := m.hostForSelectedAction()
-		switch m.menuCursor {
-		case 0:
+		if m.menuCursor < len(runnerOps) {
+			op := runnerOps[m.menuCursor]
 			m.panel = panelMain
-			return m.runOp("setup", func() error {
-				return ops.Setup(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, nameArgs)
+			return m.runOp(op.name, func() error {
+				return op.fn(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, []string{inst})
 			})
-		case 1:
+		}
+		switch m.menuCursor - len(runnerOps) {
+		case 0: // View logs
 			m.panel = panelMain
-			return m.runOp("up", func() error {
-				return ops.Up(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, nameArgs)
-			})
-		case 2:
-			m.panel = panelMain
-			return m.runOp("down", func() error {
-				return ops.Down(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, nameArgs)
-			})
-		case 3:
-			m.panel = panelMain
-			return m.runOp("restart", func() error {
-				return ops.Restart(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, nameArgs)
-			})
-		case 4:
-			m.panel = panelMain
-			return m.runOp("update", func() error {
-				return ops.Update(io.Discard, m.cfg, m.mgr, hostF, m.tuiRepoFilter, nameArgs)
-			})
-		case 5:
-			m.panel = panelMain
-			m.busy = true
-			m.busyOp = "logs"
-			m.toast = ""
+			m.beginBusy("logs")
 			cfg := m.cfg
 			mgr := m.mgr
 			return func() tea.Msg {
 				text, err := ops.Logs(cfg, mgr, hostF, inst)
 				return logLoadedMsg{text: text, err: err}
 			}
-		case 6:
+		case 1: // Remove
 			m.confirmRemoveInst = inst
 			m.panel = panelConfirmRemove
 			m.menuCursor = 0
@@ -542,26 +540,15 @@ func (m *dashboardModel) updateActionMenu(key string) tea.Cmd {
 }
 
 func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
-	switch key {
-	case "esc":
-		m.panel = panelMain
-		m.menuCursor = 0
+	if m.menuNavigate(key, len(globalMenuLabels)) {
 		return nil
-	case "j", "down":
-		if m.menuCursor < len(globalMenuLabels)-1 {
-			m.menuCursor++
-		}
-	case "k", "up":
-		if m.menuCursor > 0 {
-			m.menuCursor--
-		}
+	}
+	switch key {
 	case "enter":
 		switch m.menuCursor {
 		case 0:
 			m.panel = panelMain
-			m.busy = true
-			m.busyOp = "doctor"
-			m.toast = ""
+			m.beginBusy("doctor")
 			sess := m.sess
 			hostF := m.tuiHostFilter
 			repoF := m.tuiRepoFilter
@@ -582,9 +569,7 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 			m.setScroll("Configuration", formatConfig(m.cfg))
 		case 4:
 			m.panel = panelMain
-			m.busy = true
-			m.busyOp = "validate"
-			m.toast = ""
+			m.beginBusy("validate")
 			path := m.opts.ConfigPath
 			return func() tea.Msg {
 				sess, err := session.Load(path, m.opts.GhSrVersion)
@@ -599,8 +584,7 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 				m.lastErr = fmt.Sprintf("config file: %v", err)
 				return nil
 			}
-			m.toast = ""
-			m.busy = true
+			m.beginBusy("edit")
 			p := m.opts.ConfigPath
 			return tea.ExecProcess(editor.Command(p), func(err error) tea.Msg {
 				return editorDoneMsg{err: err}
@@ -611,8 +595,7 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 				m.lastErr = err.Error()
 				return nil
 			}
-			m.toast = ""
-			m.busy = true
+			m.beginBusy("edit-env")
 			p := m.opts.EnvPath
 			return tea.ExecProcess(editor.Command(p), func(err error) tea.Msg {
 				return editorDoneMsg{err: err}
@@ -637,19 +620,38 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 	return nil
 }
 
-func (m *dashboardModel) updateFilterMenu(key string) tea.Cmd {
+// menuNavigate handles the esc/j/k keys shared by every menu panel: esc
+// returns to the main panel and resets the cursor, j/down and k/up move
+// the cursor within the panel's n entries. It reports whether the key was
+// a navigation key, so callers can skip their panel-specific enter
+// handling. Shared by updateActionMenu, updateGlobalMenu and
+// updateFilterMenu, which each previously duplicated the same switch
+// (byte-identical apart from the labels length) — mirroring the
+// updateFilterList extraction one panel over.
+func (m *dashboardModel) menuNavigate(key string, n int) bool {
 	switch key {
 	case "esc":
 		m.panel = panelMain
 		m.menuCursor = 0
 	case "j", "down":
-		if m.menuCursor < len(filterMenuLabels)-1 {
+		if m.menuCursor < n-1 {
 			m.menuCursor++
 		}
 	case "k", "up":
 		if m.menuCursor > 0 {
 			m.menuCursor--
 		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (m *dashboardModel) updateFilterMenu(key string) tea.Cmd {
+	if m.menuNavigate(key, len(filterMenuLabels)) {
+		return nil
+	}
+	switch key {
 	case "enter":
 		switch m.menuCursor {
 		case 0:
