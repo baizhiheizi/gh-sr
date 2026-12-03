@@ -190,9 +190,9 @@ func (g *GitHubClient) deleteRunnerScoped(scope, target string, runnerID int64) 
 	return nil
 }
 
-// lockWorkflow is one compiled gh-aw workflow file (*.lock.yml) fetched from a
+// LockWorkflow is one compiled gh-aw workflow file (*.lock.yml) fetched from a
 // repository's .github/workflows directory.
-type lockWorkflow struct {
+type LockWorkflow struct {
 	Name    string
 	Content string
 }
@@ -211,7 +211,7 @@ type contentsFile struct {
 // fetchedLock pairs one decoded lock workflow with its per-file error so the
 // fan-out can collect both without sharing mutable state.
 type fetchedLock struct {
-	wf  lockWorkflow
+	wf  LockWorkflow
 	err error
 }
 
@@ -221,7 +221,7 @@ type fetchedLock struct {
 // dominate the doctor's --check-lockfiles wall time — and returned in name
 // order. On failure the lowest-indexed file's error is reported, matching the
 // sequential fail-fast order this replaced.
-func (g *GitHubClient) ListLockWorkflows(repo string, limit int) ([]lockWorkflow, error) {
+func (g *GitHubClient) ListLockWorkflows(repo string, limit int) ([]LockWorkflow, error) {
 	listURL := fmt.Sprintf("%s/repos/%s/contents/.github/workflows", g.apiBase, repo)
 	body, err := g.get(listURL)
 	if err != nil {
@@ -246,7 +246,7 @@ func (g *GitHubClient) ListLockWorkflows(repo string, limit int) ([]lockWorkflow
 		wf, err := g.fetchLockWorkflow(repo, name)
 		return fetchedLock{wf: wf, err: err}
 	})
-	out := make([]lockWorkflow, 0, len(names))
+	out := make([]LockWorkflow, 0, len(names))
 	for _, f := range fetched {
 		if f.err != nil {
 			return nil, f.err
@@ -258,25 +258,25 @@ func (g *GitHubClient) ListLockWorkflows(repo string, limit int) ([]lockWorkflow
 
 // fetchLockWorkflow fetches and decodes one .lock.yml file from the repo's
 // .github/workflows directory.
-func (g *GitHubClient) fetchLockWorkflow(repo, name string) (lockWorkflow, error) {
+func (g *GitHubClient) fetchLockWorkflow(repo, name string) (LockWorkflow, error) {
 	fileURL := fmt.Sprintf("%s/repos/%s/contents/.github/workflows/%s", g.apiBase, repo, url.PathEscape(name))
 	fb, err := g.get(fileURL)
 	if err != nil {
-		return lockWorkflow{}, fmt.Errorf("fetching %s in %s: %w", name, repo, err)
+		return LockWorkflow{}, fmt.Errorf("fetching %s in %s: %w", name, repo, err)
 	}
 	var f contentsFile
 	if err := json.Unmarshal(fb, &f); err != nil {
-		return lockWorkflow{}, fmt.Errorf("parsing %s in %s: %w", name, repo, err)
+		return LockWorkflow{}, fmt.Errorf("parsing %s in %s: %w", name, repo, err)
 	}
 	content := f.Content
 	if f.Encoding == "base64" {
 		dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(content, "\n", ""))
 		if derr != nil {
-			return lockWorkflow{}, fmt.Errorf("decoding %s in %s: %w", name, repo, derr)
+			return LockWorkflow{}, fmt.Errorf("decoding %s in %s: %w", name, repo, derr)
 		}
 		content = string(dec)
 	}
-	return lockWorkflow{Name: name, Content: content}, nil
+	return LockWorkflow{Name: name, Content: content}, nil
 }
 
 func (g *GitHubClient) GetLatestRunnerVersion() (string, error) {
