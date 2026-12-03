@@ -7,43 +7,41 @@ metadata:
 
 ## Last Run
 
-- Date: 2026-11-19
-- Run ID: 44429533707
-- Workflow: efficiency-improver
-- Round-robin slot this run: **Tasks 2+6 (post-#660 opportunity scan + doctor RT measurement fixture)** + Task 4 verification + mini Task 3 (sudo fold) + Task 7.
+- Date: 2026-12-03
+- Run ID: 47187440318
+- Round-robin slot: **Task 3 (doctor gateway hoist) + Task 4 verification + Task 7 (new-month rollover)**.
 
 ## Work This Run
 
-- **Task 4 verification**: PR **#633** (Manager.Status batch) closed unmerged and absorbed to main (status_batch.go present). Post-#660 metrics held: Status 1.000 RT native 1/4/16 + container 4; fallback benchmark now **5.000** RT (1 failed batch + 4 one-shot probes; absorbed code kept the double-probe fold — my branch measured 9). No open `[efficiency-improver]` PRs remain.
-- **#595 RESOLVED on main** (was open in backlog): benchstat now lazily captures sub-benchmark names whole (`benchRe` `(.+?)(?:-\d+)?`), `ParseFileWithStats` reports dropped lines, medians + package scope + ns noise floor all landed via repo-assist **#580** (absorbed per maintainer pattern). Verified end-to-end: sub-bench file → `Parent/case-small`/`Parent/case-big` parsed, `{2 0}` stats. Issue closed; benchstat `strings.Split` audit also effectively done (1 site left).
-- **Doctor RT fixture** (new `internal/doctor/roundtrip_bench_test.go`, fork-assisted): deterministic `TestDoctorHostRoundTripsExact` pins counts + integrity (every check reaches OK, Warn==0/Fail==0, silent-healthy stays silent). Baselines: **Mixed5 = 28.00 RT** (2 native + 2 container + 1 agentic, cache+mirror+extras auto-bind), **NativeOnly1 = 9.000 RT**. Command→reply table mined from existing per-check MockExecutors; route order matters (tagged `@@` batches before plain probes they embed).
-- **Sudo fold** (`checkLinuxSudo` doctor.go): `id -u` + `sudo -n true` → one one-shot `u=$(id -u); [ "$u" = "0" ] && echo root || { sudo -n true 2>/dev/null && echo ok || echo no; }`; token contract preserved (root silent / ok OK / no WARN / transport err → uid WARN; failing id falls through to sudo verdict = old behavior). Real-`sh` scenario test with shimmed id/sudo (4 cases). **28→27 / 9→8**, deterministic.
-- **Two draft PRs created (stacked)**: `efficiency/doctor-roundtrip-fixture` (fixture, test-only) → `efficiency/doctor-sudo-one-shot` (fold, base = fixture branch). Numbers not visible during run; reference by branch.
-- **Task 5**: no comments — only open efficiency-labeled issue is my own #602 (anti-spam).
+- **Task 4 verification**: PRs **#661** (RT fixture) + **#662** (sudo fold) both closed 2026-11-20 and **absorbed to main** (verified: `roundtrip_bench_test.go` + `linuxSudoProbeScript` on main; benchmarks hold). No open `[efficiency-improver]` PRs remain.
+- **Gateway hoist implemented** (top backlog item): `dockerutil.GatewayOnce` memoized resolver (`IP()` lazy-once; `EffectiveBind(bind)` short-circuits explicit binds without resolving). New variants `cache.Settings.RunnerURLWithGateway(g)`, `registry.Settings.RunnerURLWithGateway(g)`, `registry.InspectWithGateway(h,s,g)` — resolve conditions stay inside each package; URL precedence untouched; non-doctor paths untouched. `runHostChecks` creates one memo per pass, threads into cache/registry checks + failMsg closures. Fixture pins updated 27→23 (test comment "down is progress").
+- **PR created**: branch `efficiency/doctor-gateway-hoist` (single commit), draft, temporary id `#699` (real number not visible during run — find via search title "share one docker0 gateway resolve").
+- **Task 7 rollover**: `[efficiency-improver] Monthly Activity 2026-12` created (temp id `#700`); **#602 (2026-11) closed** via `update_issue` status:closed + append note (target:'*' confirmed working — issue_number honored).
+- Task 5: no comments — no open efficiency-labeled issues other than monthly tracker (anti-spam).
 
 ## Measurements
 
 | Benchmark | Before | After (this run) |
 | --------- | ------ | ---------------- |
-| DoctorHostRoundTripsMixed5 | 28.00 | **27.00** (sudo fold) |
-| DoctorHostRoundTripsNativeOnly1 | 9.000 | **8.000** |
-| ManagerStatusRoundTrips Native1/4/16, Container4 | — | 1.000 each (held post-#660) |
-| ManagerStatusRoundTripsNative4Fallback | 9.000 (my branch) | **5.000** (absorbed main) |
+| DoctorHostRoundTripsMixed5 | 27.00 RT, 40288 B/op, 388 allocs | **23.00 RT, 38945 B/op, 380 allocs** |
+| DoctorHostRoundTripsNativeOnly1 | 8.000 RT | 8.000 RT (gateway never touched) |
+| ManagerStatusRoundTrips Native1/4/16, Container4 | — | 1.000 each (held) |
+| ManagerStatusRoundTripsNative4Fallback | — | 5.000 RT (absorbed main) |
 
-Doctor RT anatomy of the 27: DNS 1, native tools 1, native install 2 (1/instance), sudo 1 (folded), prereqs 1, container install 1 (batched), inner hygiene 2 (MTU + batch), cache 4 (Inspect + RunnerURL gw + exec probe + EffectiveBind), registry 8 (Inspect 3 [gw+echo $HOME+batch], probe 3 [gw+env+exec], docker ps -a 1, EffectiveBind 1), extras 2 (env+mounts), orphans 2, disk 2.
+Doctor RT anatomy of the 23: DNS 1, native tools 1, native install 2, sudo 1, prereqs 1, container install 1, inner hygiene 2, cache 3 (Inspect-one-shot + exec probe + EffectiveBind), registry 7 (Inspect 2 [gw shared + $HOME + batch → wait: Inspect batch+home+shared-gw = still 3 lines… exact: Inspect 3−1 shared-gw], probe 3−1, docker ps -a 1, EffectiveBind 1−1 shared), extras 2, orphans 2, disk 2. Gateway now resolved **once per pass** (was 5×).
 
-**KEY: docker0 gateway resolved 5× per mixed pass** (cache RunnerURL, cache EffectiveBind, registry Inspect, registry RunnerURL, registry EffectiveBind) → per-pass lazy hoist = **−4 RT** (27→23). Design notes: `dockerutil.EffectiveBind(h,bind)` only pays a RT when bind=="" (auto path); explicit-bind hosts must stay 0-RT → resolve lazily once per runHostChecks (small struct/closure: `gateway string; resolved bool`), pass into checks and the failMsg closures at doctor.go:919/:1040 too. RunnerURL helpers (cache.Settings.RunnerURL / registry Settings.RunnerURL) resolve the gateway internally — either add a gateway-parameterized variant or resolve before calling.
+KEY follow-up: cache Inspect one-shot still embeds its own shell-side gateway probe (folded RT, cannot share the memo) — irrelevant unless the full single-probe redesign lands.
 
 ## Tooling limits (unchanged, important)
 
-- safeoutputs-created issues/PRs cannot be read via MCP tools (integrity filter); `list_issues`/search reveal numbers via filter-removal notes. `update_issue` with `operation: append` only (cannot read body to replace). PR numbers not visible during run — reference by branch/title.
-- search_pull_requests fields: `head`/`merged` invalid (number/title/state/draft/html_url/updated_at/closed_at OK).
-- Maintainer pattern: agent PRs closed unmerged, changes squashed onto main themselves. Check git log/file presence before assuming rejection.
+- safeoutputs-created issues/PRs unreadable via MCP (integrity filter). `update_issue` on arbitrary issues WORKS (target:'*'): status close + append verified this run. PR/issue numbers not visible during run — reference by branch/title or temp-id in bodies (auto-replaced).
+- search_pull_requests fields: `head`/`merged` invalid.
+- Maintainer pattern: agent PRs closed unmerged, changes squashed onto main. Check git log/file presence before assuming rejection.
 
 ## Open Items
 
-- Two stacked draft PRs awaiting review: `efficiency/doctor-roundtrip-fixture` + `efficiency/doctor-sudo-one-shot` (Task 4 next run: check closed/absorbed per pattern).
-- `[efficiency-improver] Monthly Activity 2026-11` = issue **#602** (open; appended this run's entry).
+- PR `efficiency/doctor-gateway-hoist` (#699) awaiting review (Task 4 next run: check closed/absorbed per pattern).
+- `[efficiency-improver] Monthly Activity 2026-12` = new issue (number unknown; title-searchable). #602 closed.
 
 ## Discovered Commands (validated, unchanged)
 
@@ -55,33 +53,32 @@ GOTOOLCHAIN=auto go test ./internal/doctor/ -run='^$' -bench='DoctorHostRoundTri
 GOTOOLCHAIN=auto go test ./internal/runner/ -run='^$' -bench='RoundTrips' -benchmem
 ```
 
-## Validated Optimization Patterns (new this run marked ★)
+## Validated Optimization Patterns
 
-- ★ **Fork-assisted fixture building works well**: fork mines command→reply tables from existing per-check MockExecutors and iterates to green; coordinator reviews diff + verifies metrics independently. Route order in doctorRunFn: tagged batch scripts (`@@begin:`, `@@m:`, cache one-shot) MUST route before plain-probe substrings they embed.
-- ★ **Real-sh scenario test for any new remote state machine** (repo convention from status_batch; applied to sudo one-shot: shimmed id/sudo on PATH, GOOS gate, 4 outcome cases).
-- ★ One-shot token contract pattern: script emits distinct tokens per outcome; Go maps err→first-probe error message (connection failures must not surface as misleading check-specific warnings).
-- `internal/probe` wire format for batches (tags `@@tag:i|tail`, probe.Writer.Echo, probe.Lines parse) — unchanged.
-- Benchmarks FLAT-named; exact-count RT assertions double as regression gates ("down is progress" message in test failure).
+- **Memoized remote-value resolver** (this run): lazy struct + condition-stays-with-owner variants — explicit-bind hosts stay 0-RT; thread through checks AND their failMsg closures; update fixture pins in same change.
+- Fork-assisted fixture building; route order: tagged batch scripts (`@@begin:`, `@@m:`, cache one-shot) MUST route before plain-probe substrings they embed.
+- Real-sh scenario test for any new remote state machine; one-shot token contract pattern (distinct tokens per outcome).
+- `internal/probe` wire format (tags `@@tag:i|tail`, probe.Writer.Echo, probe.Lines parse).
+- Benchmarks FLAT-named; exact-count RT assertions double as regression gates.
 - `GOTOOLCHAIN=auto` everywhere; go.mod needs go 1.26.
 
-## Backlog (re-scanned 2026-11-19, verified against post-#660 code)
+## Backlog (re-scanned 2026-12-03, post-hoist)
 
-- **HIGH-MEDIUM — Network/IO:** doctor gateway hoist, −4 RT (27→23) per mixed pass. Design notes above. Measurable via fixture.
-- **MEDIUM — Network/IO:** doctor native-install check batch (checkNativeRunnerInstall doctor.go:526, `NativeRunnerConfigPresent` 1 RT/instance → probe batch like ProbeContainersBatch; 2→1 here; same shape as ops items).
-- **MEDIUM — Network/IO:** doctor D1: checkOrphanRunners re-lists dirs already fetched by checkRunnerDiskUsage's inventory (doctor.go:1067/1085) — pass through, −1-2 RT. D3: runnerContainerHasEnv + curl probe fold per container (−2 RT).
-- **MEDIUM — Network/IO:** ops/service.go per-instance loops: ServiceStatus 2N RT (autostart.Status = Detect + active check), ServiceInstall ~3-4N (ConfigPresent + remoteHome host-invariant per instance + install), ServiceUninstall 2N. Batch via internal/probe; minimal first step: hoist remoteHome per host. Lower priority (admin ops, not hot loops).
-- **LOW-MEDIUM:** doctor full single-probe redesign (~27→~4 RT) — big refactor, needs the D-items first.
-- **LOW:** dashboard.View() TUI allocations; cache TTL/expiry policies; cache.go Prune gateway resolve re-verify.
-- RESOLVED: #595 benchstat sub-benchmarks (via absorbed #580); doctor RT measurement (fixture this run); Manager.Status batch (absorbed #633); cache.Inspect fold (absorbed); benchstat strings.Split audit (effectively done).
+- **MEDIUM — Network/IO:** doctor native-install check batch (checkNativeRunnerInstall doctor.go:526, `NativeRunnerConfigPresent` 1 RT/instance → probe batch like ProbeContainersBatch; 2→1 per pass).
+- **MEDIUM — Network/IO:** doctor D1: checkOrphanRunners re-lists dirs already fetched by checkRunnerDiskUsage inventory — pass through, −1-2 RT. D3: runnerContainerHasEnv + curl probe fold per container (−2 RT).
+- **MEDIUM — Network/IO:** ops/service.go per-instance loops: ServiceStatus 2N RT (autostart.Status = Detect + active), ServiceInstall ~3-4N (ConfigPresent + remoteHome host-invariant per instance + install), ServiceUninstall 2N. Batch via internal/probe; minimal first step: hoist remoteHome per host. Lower priority (admin ops, not hot loops).
+- **LOW-MEDIUM:** doctor full single-probe redesign (~23→~4 RT) — needs D-items first.
+- **LOW:** dashboard.View() TUI allocations; cache TTL/expiry policies; cache Prune gateway resolve re-verify (cache.go:424 Prune still resolves its own gateway — could take GatewayOnce too, only worth it with other folds).
+- RESOLVED: gateway hoist (PR this run); #595 benchstat sub-benchmarks (absorbed #580); doctor RT measurement (#661); sudo fold (#662); Manager.Status batch (absorbed #633); cache.Inspect fold (absorbed).
 
 ## Last-Run Task Rotation
 
 | Task | Last run | Status |
 | ---- | -------- | ------ |
-| 1 — discover/validate commands | 2026-11-19 | re-validated post-#660 (build/vet/fmt/race/doctor+runner RT benches) |
-| 2 — identify opportunities | 2026-11-19 | done (fork scan; doctor anatomy; F1-F3 verified) |
-| 3 — implement improvements | 2026-11-19 | done (sudo fold, stacked draft PR) |
-| 4 — maintain PRs | 2026-11-19 | #633 confirmed absorbed; no open efficiency PRs at run start |
-| 5 — comment on efficiency issues | 2026-11-19 | no candidates (only own #602 open+efficiency) — no comment by design |
-| 6 — measurement infrastructure | 2026-11-19 | done (doctor RT fixture + exact-count gate) |
-| 7 — monthly activity summary | 2026-11-19 | done (appended run entry to #602) |
+| 1 — discover/validate commands | 2026-12-03 | re-validated (build/vet/fmt/race/RT benches all green) |
+| 2 — identify opportunities | 2026-11-19 | backlog re-scanned 2026-12-03 during hoist implementation |
+| 3 — implement improvements | 2026-12-03 | gateway hoist → PR (draft) |
+| 4 — maintain PRs | 2026-12-03 | #661/#662 confirmed absorbed; hoist PR now pending |
+| 5 — comment on efficiency issues | 2026-12-03 | no candidates — no comment by design |
+| 6 — measurement infrastructure | 2026-11-19 | fixture on main; reused this run |
+| 7 — monthly activity summary | 2026-12-03 | 2026-12 issue created; #602 closed |
