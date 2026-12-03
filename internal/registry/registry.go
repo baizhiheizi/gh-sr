@@ -174,6 +174,21 @@ func (s Settings) RunnerURL(h *host.Host) string {
 	return s.mirrorRunnerURL(0, gw)
 }
 
+// RunnerURLWithGateway is RunnerURL with the docker0 gateway served from a
+// memoized resolve — `gh sr doctor` shares one gateway round-trip across a
+// host pass. URLOverride still wins and never triggers a resolve; a gateway
+// resolve that finds nothing yields "".
+func (s Settings) RunnerURLWithGateway(g *dockerutil.GatewayOnce) string {
+	if s.URLOverride != "" {
+		return s.URLOverride
+	}
+	gw := g.IP()
+	if gw == "" {
+		return ""
+	}
+	return s.mirrorRunnerURL(0, gw)
+}
+
 // mirrorRunnerURL is the runner-facing URL of mirror i, using a pre-resolved
 // docker0 gateway IP (URLOverride applies to the first mirror only).
 func (s Settings) mirrorRunnerURL(i int, gatewayIP string) string {
@@ -360,9 +375,31 @@ func deployMirror(w io.Writer, h *host.Host, s Settings, i int) error {
 // endpoint does not answer sets Healthy=false instead of erroring.
 func Inspect(h *host.Host, s Settings) ([]MirrorStatus, error) {
 	var gw string
-	if s.URLOverride == "" && (s.BindAddr == "" || s.BindAddr == "0.0.0.0") {
+	if s.autoBind() {
 		gw, _ = dockerutil.ResolveGatewayIP(h)
 	}
+	return inspectWithGateway(h, s, gw)
+}
+
+// InspectWithGateway is Inspect with the docker0 gateway served from a
+// memoized resolve — `gh sr doctor` shares one gateway round-trip across a
+// host pass. Like Inspect, the gateway is resolved only for the auto-bind
+// URLs (URLOverride / explicit bind never trigger a resolve).
+func InspectWithGateway(h *host.Host, s Settings, g *dockerutil.GatewayOnce) ([]MirrorStatus, error) {
+	var gw string
+	if s.autoBind() {
+		gw = g.IP()
+	}
+	return inspectWithGateway(h, s, gw)
+}
+
+// autoBind reports whether the runner-facing mirror URLs bind the docker0
+// gateway: the gateway must be resolved to build them.
+func (s Settings) autoBind() bool {
+	return s.URLOverride == "" && (s.BindAddr == "" || s.BindAddr == "0.0.0.0")
+}
+
+func inspectWithGateway(h *host.Host, s Settings, gw string) ([]MirrorStatus, error) {
 	// Resolve every mirror's storage dir up front: one $HOME round-trip for
 	// the whole list instead of one per mirror.
 	storages, err := s.mirrorStoragePaths(h)

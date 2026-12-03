@@ -7,6 +7,7 @@ import (
 
 	"github.com/an-lee/gh-sr/internal/cache"
 	"github.com/an-lee/gh-sr/internal/config"
+	"github.com/an-lee/gh-sr/internal/dockerutil"
 	"github.com/an-lee/gh-sr/internal/host"
 	"github.com/an-lee/gh-sr/internal/registry"
 	"github.com/an-lee/gh-sr/internal/runner"
@@ -46,7 +47,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		t.Parallel()
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", nil, nativeRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeCacheFromRunner(&buf, "h1", nil, nativeRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(nil), &r)
 		if buf.Len() != 0 {
 			t.Errorf("expected no output, got:\n%s", buf.String())
 		}
@@ -68,7 +69,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true}, &r)
+		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true}, dockerutil.NewGatewayOnce(h), &r)
 		if buf.Len() != 0 {
 			t.Errorf("expected no output, got:\n%s", buf.String())
 		}
@@ -91,7 +92,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "WARN") {
 			t.Errorf("expected WARN severity, got:\n%s", out)
@@ -118,7 +119,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		var buf strings.Builder
 		var r Result
 		s := &cache.Settings{Enabled: true, BindAddr: "172.17.0.1", Port: 3001}
-		probeCacheFromRunner(&buf, "h1", h, containerRunners, s, &r)
+		probeCacheFromRunner(&buf, "h1", h, containerRunners, s, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "FAIL") {
 			t.Errorf("expected FAIL severity, got:\n%s", out)
@@ -147,7 +148,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "OK") {
 			t.Errorf("expected OK severity, got:\n%s", out)
@@ -180,7 +181,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		wantCName := runner.ContainerDockerName("ci-1")
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", h, runners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeCacheFromRunner(&buf, "h1", h, runners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 		if !strings.Contains(observedCmd, wantCName) {
 			t.Errorf("expected probe to use first container instance %q, got cmd:\n%s", wantCName, observedCmd)
 		}
@@ -208,7 +209,7 @@ func TestProbeCacheFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeCacheFromRunner(&buf, "h1", h, containerRunners, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 
 		if strings.Contains(observedCmd, "//health") {
 			t.Errorf("probe must not request //health (RunnerURL keeps a trailing slash), got cmd:\n%s", observedCmd)
@@ -255,7 +256,7 @@ func TestProbeRegistryFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeRegistryFromRunner(&buf, "h1", h, containerRunners, &registry.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeRegistryFromRunner(&buf, "h1", h, containerRunners, &registry.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 
 		if strings.Contains(observedCmd, "//v2/") {
 			t.Errorf("probe must not request //v2/, got cmd:\n%s", observedCmd)
@@ -286,7 +287,7 @@ func TestProbeRegistryFromRunner(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		probeRegistryFromRunner(&buf, "h1", h, containerRunners, &registry.Settings{Enabled: true, BindAddr: "172.17.0.1"}, &r)
+		probeRegistryFromRunner(&buf, "h1", h, containerRunners, &registry.Settings{Enabled: true, BindAddr: "172.17.0.1"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "FAIL") || !strings.Contains(out, "INPUT firewall is blocking container traffic") {
 			t.Errorf("expected FAIL with firewall remediation, got:\n%s", out)
@@ -406,7 +407,7 @@ func TestCheckCacheReachability(t *testing.T) {
 		t.Parallel()
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", nil, nil, nil, &r)
+		checkCacheReachability(&buf, "h1", nil, nil, nil, dockerutil.NewGatewayOnce(nil), &r)
 		if buf.Len() != 0 {
 			t.Errorf("expected no output, got:\n%s", buf.String())
 		}
@@ -428,7 +429,7 @@ func TestCheckCacheReachability(t *testing.T) {
 		})
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true}, &r)
+		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "WARN") || !strings.Contains(out, "inspect failed") {
 			t.Errorf("expected inspect-failed warn, got:\n%s", out)
@@ -443,7 +444,7 @@ func TestCheckCacheReachability(t *testing.T) {
 		h := reachabilityHost(reachabilityMock("", "", "", ""))
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, StoragePath: "/srv/cache"}, &r)
+		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, StoragePath: "/srv/cache"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "not deployed") {
 			t.Errorf("expected not-deployed message, got:\n%s", out)
@@ -462,7 +463,7 @@ func TestCheckCacheReachability(t *testing.T) {
 		h := reachabilityHost(reachabilityMock("running|example.com/cache:v1", "", "", "no docker0"))
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, StoragePath: "/srv/cache"}, &r)
+		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, StoragePath: "/srv/cache"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "FAIL") {
 			t.Errorf("expected FAIL severity, got:\n%s", out)
@@ -483,7 +484,7 @@ func TestCheckCacheReachability(t *testing.T) {
 		h := reachabilityHost(reachabilityMock("running|example.com/cache:v1", "/srv/cache", "healthy\n", gatewayIP("172.17.0.1")))
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1", StoragePath: "/srv/cache"}, &r)
+		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, BindAddr: "172.17.0.1", StoragePath: "/srv/cache"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "OK") || !strings.Contains(out, "healthy at") {
 			t.Errorf("expected healthy OK, got:\n%s", out)
@@ -498,14 +499,14 @@ func TestCheckCacheReachability(t *testing.T) {
 
 	t.Run("healthy cache warns when effective bind is 0.0.0.0", func(t *testing.T) {
 		t.Parallel()
-		// BindAddr="0.0.0.0" → dockerutil.EffectiveBind returns "0.0.0.0" verbatim, but
+		// BindAddr="0.0.0.0" → the effective-bind check returns "0.0.0.0" verbatim, but
 		// localURL still falls through to the docker0 gateway so the /health
 		// probe can succeed. The 0.0.0.0 warning only fires when the cache is
 		// actually healthy.
 		h := reachabilityHost(reachabilityMock("running|example.com/cache:v1", "/srv/cache", "healthy\n", gatewayIP("172.17.0.1")))
 		var buf strings.Builder
 		var r Result
-		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, BindAddr: "0.0.0.0", StoragePath: "/srv/cache"}, &r)
+		checkCacheReachability(&buf, "h1", h, nil, &cache.Settings{Enabled: true, BindAddr: "0.0.0.0", StoragePath: "/srv/cache"}, dockerutil.NewGatewayOnce(h), &r)
 		out := buf.String()
 		if !strings.Contains(out, "OK") {
 			t.Errorf("expected healthy OK, got:\n%s", out)

@@ -115,6 +115,46 @@ func EffectiveBind(h *host.Host, bind string) string {
 	return addr
 }
 
+// GatewayOnce memoizes the docker0 gateway resolve for one host pass. Doctor's
+// per-host walk needs the gateway at several points (runner-facing URLs, bind
+// reporting); each point previously paid its own SSH round-trip, so passes
+// that share one GatewayOnce resolve it at first use instead of once per
+// point. Not safe for concurrent use — a host pass is sequential.
+type GatewayOnce struct {
+	h    *host.Host
+	ip   string
+	done bool
+}
+
+// NewGatewayOnce returns a memoized docker0 gateway resolver for h.
+func NewGatewayOnce(h *host.Host) *GatewayOnce {
+	return &GatewayOnce{h: h}
+}
+
+// IP returns the docker0 gateway IP, resolving it over SSH on first use and
+// serving the memoized value afterwards. A failed resolve or a host without
+// docker0 yields "" — the same shape direct ResolveGatewayIP callers handle.
+func (g *GatewayOnce) IP() string {
+	if !g.done {
+		g.ip, _ = ResolveGatewayIP(g.h)
+		g.done = true
+	}
+	return g.ip
+}
+
+// EffectiveBind is EffectiveBind sharing the memoized resolve: an explicit
+// bind wins without ever resolving, the auto path binds the memoized gateway
+// IP (0.0.0.0 when no gateway was found).
+func (g *GatewayOnce) EffectiveBind(bind string) string {
+	if bind != "" {
+		return bind
+	}
+	if ip := g.IP(); ip != "" {
+		return ip
+	}
+	return "0.0.0.0"
+}
+
 // ResolveBind is the deploy-time counterpart of EffectiveBind: it prints the
 // 0.0.0.0 fallback warning (svc prefixes the progress line, exposure describes
 // what an all-interfaces bind exposes) and returns the gateway IP alongside

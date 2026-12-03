@@ -24,7 +24,7 @@ import (
 // (host.DetectOS issues one `uname -s` when runners.yml omits `os:` for a
 // remote host). The fixture pins OS on the host config, so that round trip
 // is not in the numbers below — a remote host configured without `os:` costs
-// one round trip more than the counts here (28 and 9 instead of 27 and 8).
+// one round trip more than the counts here (24 and 9 instead of 23 and 8).
 // The counts therefore measure the checks themselves, the part the folds
 // target, and are not a claim about the whole `gh sr doctor` cost for a host.
 //
@@ -37,10 +37,10 @@ import (
 // and drop its round trips from the total.
 //
 // The auto-bind settings are deliberate: cache.bind_addr and
-// registry_mirror.bind_addr unset means dockerutil.EffectiveBind and both
-// RunnerURL calls resolve the docker0 gateway over SSH — the shape of the
-// default runners.yml, and the shape future folds (resolving the gateway
-// once per pass) must beat.
+// registry_mirror.bind_addr unset means the runner-facing URLs and the
+// effective-bind reporting all sit on the docker0 gateway path — the shape
+// of the default runners.yml, and the shape the per-pass gateway hoist
+// (one shared resolve) optimizes.
 
 // doctorHealthyBatchReply renders the registry mirror one-shot batch answer
 // for one healthy mirror.
@@ -247,7 +247,7 @@ func nativeOnlyDoctorScenario() doctorRoundTripScenario {
 
 // BenchmarkDoctorHostRoundTripsMixed5 measures one full doctor host pass on
 // the busy-host shape (2 native + 2 container + 1 agentic instance, cache +
-// mirror + extras on the auto-bind path): 27 round trips today, every one a
+// mirror + extras on the auto-bind path): 23 round trips today, every one a
 // network hop plus a remote shell start. The companion test pins the count
 // and the healthy-output condition.
 //
@@ -269,8 +269,9 @@ func BenchmarkDoctorHostRoundTripsMixed5(b *testing.B) {
 }
 
 // BenchmarkDoctorHostRoundTripsNativeOnly1 measures one full doctor host
-// pass for a single native runner: 8 round trips today. The count covers the
-// runHostChecks pass only — see the scope note at the top of this file.
+// pass for a single native runner: no container services, so the shared
+// gateway resolve never fires. The count covers the runHostChecks pass
+// only — see the scope note at the top of this file.
 func BenchmarkDoctorHostRoundTripsNativeOnly1(b *testing.B) {
 	sc := nativeOnlyDoctorScenario()
 	b.ReportAllocs()
@@ -332,8 +333,8 @@ func TestDoctorHostRoundTripsExact(t *testing.T) {
 				t.Errorf("unexpected %q in output:\n%s", unwanted, out)
 			}
 		}
-		if rt != 27 {
-			t.Errorf("round trips = %d, want 27 (update the benchmark comment and fold baselines when this moves — down is progress)", rt)
+		if rt != 23 {
+			t.Errorf("round trips = %d, want 23 (update the benchmark comment and fold baselines when this moves — down is progress)", rt)
 		}
 	})
 
