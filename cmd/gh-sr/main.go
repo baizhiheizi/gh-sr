@@ -546,6 +546,21 @@ func configShowCmd() *cobra.Command {
 	}
 }
 
+// runConfigEditor is the shared edit-validate spine behind `gh sr config
+// edit` and `config edit-env`: open path in the user's editor, reload the
+// session to validate, and report the outcome. after completes the error
+// wording ("edit" / "editing env") so each command keeps its own message.
+func runConfigEditor(path, after string) error {
+	if err := editor.Open(path); err != nil {
+		return err
+	}
+	if _, err := loadSession(); err != nil {
+		return fmt.Errorf("config invalid after %s: %w", after, err)
+	}
+	fmt.Println("Config is valid.")
+	return nil
+}
+
 func configEditCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "edit",
@@ -558,14 +573,7 @@ func configEditCmd() *cobra.Command {
 			if _, err := os.Stat(path); os.IsNotExist(err) {
 				return fmt.Errorf("config file does not exist: %s\nRun `gh sr init` to create it", path)
 			}
-			if err := editor.Open(path); err != nil {
-				return err
-			}
-			if _, err := loadSession(); err != nil {
-				return fmt.Errorf("config invalid after edit: %w", err)
-			}
-			fmt.Println("Config is valid.")
-			return nil
+			return runConfigEditor(path, "edit")
 		},
 	}
 }
@@ -582,14 +590,7 @@ func configEditEnvCmd() *cobra.Command {
 			if _, err := config.EnsureEnvFile(envPath); err != nil {
 				return err
 			}
-			if err := editor.Open(envPath); err != nil {
-				return err
-			}
-			if _, err := loadSession(); err != nil {
-				return fmt.Errorf("config invalid after editing env: %w", err)
-			}
-			fmt.Println("Config is valid.")
-			return nil
+			return runConfigEditor(envPath, "editing env")
 		},
 	}
 }
