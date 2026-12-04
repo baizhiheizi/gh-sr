@@ -1,5 +1,4 @@
-// Package editor resolves the user's preferred text editor (VISUAL, then
-// EDITOR, then a platform default) and opens files in it.
+// Package editor resolves the user's preferred text editor and opens files.
 package editor
 
 import (
