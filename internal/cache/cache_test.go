@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/an-lee/gh-sr/internal/config"
+	"github.com/an-lee/gh-sr/internal/dockerutil"
 	"github.com/an-lee/gh-sr/internal/host"
 	"github.com/an-lee/gh-sr/internal/testutil"
 )
@@ -92,6 +93,64 @@ func TestRunnerURL_precedence(t *testing.T) {
 	if got := s.RunnerURL(newCacheHost(t, &testutil.MockExecutor{Output: "device not found\n"})); got != "" {
 		t.Errorf("no docker0: got %q", got)
 	}
+}
+
+// TestRunnerURLWithGateway_precedence pins the memo variant of RunnerURL: the
+// same precedence (URLOverride → explicit non-0.0.0.0 BindAddr → docker0
+// gateway), with trailing slash, served from one memoized resolve. Like
+// RunnerURL, the gateway resolve is unconditional — the memo is what makes it
+// cheap.
+func TestRunnerURLWithGateway_precedence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override wins", func(t *testing.T) {
+		t.Parallel()
+		g := dockerutil.NewGatewayOnce(newCacheHost(t, &testutil.MockExecutor{Output: gwOutput}))
+		s := Settings{Enabled: true, URLOverride: "http://override:9999/"}
+		if got := s.RunnerURLWithGateway(g); got != "http://override:9999/" {
+			t.Errorf("override: got %q", got)
+		}
+	})
+
+	t.Run("explicit bind wins", func(t *testing.T) {
+		t.Parallel()
+		g := dockerutil.NewGatewayOnce(newCacheHost(t, &testutil.MockExecutor{Output: gwOutput}))
+		s := Settings{Enabled: true, BindAddr: "192.168.1.5", Port: 3001}
+		if got := s.RunnerURLWithGateway(g); got != "http://192.168.1.5:3001/" {
+			t.Errorf("explicit bind: got %q", got)
+		}
+	})
+
+	t.Run("auto bind serves every URL from one resolve", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				return gwOutput, nil
+			}
+			return "", nil
+		}}
+		g := dockerutil.NewGatewayOnce(newCacheHost(t, mock))
+		s := Settings{Enabled: true, BindAddr: "0.0.0.0"}
+		if got := s.RunnerURLWithGateway(g); got != fmt.Sprintf("http://172.17.0.1:%d/", DefaultPort) {
+			t.Errorf("0.0.0.0 bind + gateway: got %q", got)
+		}
+		if got := (Settings{Enabled: true}).RunnerURLWithGateway(g); got != fmt.Sprintf("http://172.17.0.1:%d/", DefaultPort) {
+			t.Errorf("auto bind: got %q", got)
+		}
+		if calls != 1 {
+			t.Errorf("memo must serve both URLs with one resolve, got %d", calls)
+		}
+	})
+
+	t.Run("gateway failure yields empty", func(t *testing.T) {
+		t.Parallel()
+		g := dockerutil.NewGatewayOnce(newCacheHost(t, &testutil.MockExecutor{RunErr: io.EOF}))
+		if got := (Settings{Enabled: true}).RunnerURLWithGateway(g); got != "" {
+			t.Errorf("gateway failure: got %q", got)
+		}
+	})
 }
 
 func TestResolvedStoragePath(t *testing.T) {

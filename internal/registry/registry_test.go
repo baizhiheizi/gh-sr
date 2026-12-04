@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/an-lee/gh-sr/internal/config"
+	"github.com/an-lee/gh-sr/internal/dockerutil"
 	"github.com/an-lee/gh-sr/internal/host"
 	"github.com/an-lee/gh-sr/internal/testutil"
 )
@@ -54,6 +55,130 @@ func TestRunnerURL_precedence(t *testing.T) {
 	if got := s.RunnerURL(newRegistryHost(t, &testutil.MockExecutor{Output: "device not found\n"})); got != "" {
 		t.Errorf("no docker0: got %q", got)
 	}
+}
+
+// TestRunnerURLWithGateway_precedence pins the memo variant of RunnerURL: the
+// same precedence (URLOverride → explicit non-0.0.0.0 BindAddr → docker0
+// gateway), served from one memoized resolve. URLOverride still wins and
+// never triggers a resolve, like RunnerURL.
+func TestRunnerURLWithGateway_precedence(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override wins without resolving", func(t *testing.T) {
+		t.Parallel()
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			t.Error("override must not resolve the gateway")
+			return gwOutput, nil
+		}}
+		g := dockerutil.NewGatewayOnce(newRegistryHost(t, mock))
+		s := Settings{Enabled: true, URLOverride: "http://override:9999"}
+		if got := s.RunnerURLWithGateway(g); got != "http://override:9999" {
+			t.Errorf("override: got %q", got)
+		}
+	})
+
+	t.Run("explicit bind wins", func(t *testing.T) {
+		t.Parallel()
+		g := dockerutil.NewGatewayOnce(newRegistryHost(t, &testutil.MockExecutor{Output: gwOutput}))
+		s := Settings{Enabled: true, BindAddr: "192.168.1.5", Mirrors: []MirrorSettings{{Name: "dockerhub", Port: 3001}}}
+		if got := s.RunnerURLWithGateway(g); got != "http://192.168.1.5:3001" {
+			t.Errorf("explicit bind: got %q", got)
+		}
+	})
+
+	t.Run("auto bind serves every URL from one resolve", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				return gwOutput, nil
+			}
+			return "", nil
+		}}
+		g := dockerutil.NewGatewayOnce(newRegistryHost(t, mock))
+		s := Settings{Enabled: true, BindAddr: "0.0.0.0"}
+		if got := s.RunnerURLWithGateway(g); got != fmt.Sprintf("http://172.17.0.1:%d", DefaultPort) {
+			t.Errorf("0.0.0.0 bind + gateway: got %q", got)
+		}
+		if got := (Settings{Enabled: true}).RunnerURLWithGateway(g); got != fmt.Sprintf("http://172.17.0.1:%d", DefaultPort) {
+			t.Errorf("auto bind: got %q", got)
+		}
+		if calls != 1 {
+			t.Errorf("memo must serve both URLs with one resolve, got %d", calls)
+		}
+	})
+
+	t.Run("gateway failure yields empty", func(t *testing.T) {
+		t.Parallel()
+		g := dockerutil.NewGatewayOnce(newRegistryHost(t, &testutil.MockExecutor{RunErr: io.EOF}))
+		if got := (Settings{Enabled: true}).RunnerURLWithGateway(g); got != "" {
+			t.Errorf("gateway failure: got %q", got)
+		}
+	})
+}
+
+// TestInspectWithGateway pins the memo variant of Inspect: the gateway is
+// resolved only on the auto-bind path (URLOverride / explicit bind never
+// trigger a resolve) and comes from the memo shared across the host pass.
+func TestInspectWithGateway(t *testing.T) {
+	t.Parallel()
+
+	t.Run("override and explicit bind never resolve", func(t *testing.T) {
+		t.Parallel()
+		settings := []Settings{
+			{Enabled: true, URLOverride: "http://override:9999"},
+			{Enabled: true, BindAddr: "192.168.1.5", Mirrors: []MirrorSettings{{Name: "dockerhub", Port: 3001}}},
+		}
+		for _, s := range settings {
+			mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+				if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+					t.Errorf("settings %+v must not resolve the gateway, got %q", s, cmd)
+				}
+				if strings.Contains(cmd, "echo $HOME") {
+					return "/root\n", nil
+				}
+				return "", nil
+			}}
+			g := dockerutil.NewGatewayOnce(newRegistryHost(t, mock))
+			if _, err := InspectWithGateway(newRegistryHost(t, mock), s, g); err != nil {
+				t.Errorf("InspectWithGateway(%+v): %v", s, err)
+			}
+		}
+	})
+
+	t.Run("auto bind serves every inspect from one resolve", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				return gwOutput, nil
+			}
+			if strings.Contains(cmd, "echo $HOME") {
+				return "/root\n", nil
+			}
+			return "", nil
+		}}
+		h := newRegistryHost(t, mock)
+		g := dockerutil.NewGatewayOnce(h)
+		mirrors, err := InspectWithGateway(h, Settings{Enabled: true}, g)
+		if err != nil {
+			t.Fatalf("InspectWithGateway: %v", err)
+		}
+		if len(mirrors) == 0 {
+			t.Fatal("expected the default mirror to be inspected")
+		}
+		if got := mirrors[0].Info.URL; got != fmt.Sprintf("http://172.17.0.1:%d", DefaultPort) {
+			t.Errorf("auto-bind mirror URL = %q; want the docker0 gateway", got)
+		}
+		if _, err := InspectWithGateway(h, Settings{Enabled: true}, g); err != nil {
+			t.Fatalf("second InspectWithGateway: %v", err)
+		}
+		if calls != 1 {
+			t.Errorf("memo must serve both inspects with one resolve, got %d", calls)
+		}
+	})
 }
 
 func TestResolvedStoragePath(t *testing.T) {
