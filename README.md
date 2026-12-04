@@ -139,6 +139,16 @@ Repository layout is described in [docs/reference/file-structure.md](docs/refere
 
 The repo ships with a [`.git-blame-ignore-revs`](.git-blame-ignore-revs) file so `git blame` skips large code-movement commits (refactors, helper extractions, SSH round-trip folds) and surfaces the original author. Run `make blame-ignore` once to configure your local repo. GitHub's web UI picks up the file automatically.
 
+### Automation labels
+
+A few labels drive the repository's `baizhi` automation and its review loop:
+
+- `ready-for-agent` — an issue a maintainer has approved for automated implementation; the agent implements it from `main` and opens a pull request.
+- `baizhi` — a pull request opened by the automation; the automated review starts as soon as it is opened.
+- `baizhi:changes-requested` — the automated review requested changes on the pull request.
+- `baizhi:approved` — the automated review approved the pull request.
+- `baizhi:needs-human` — the automation stopped and needs a maintainer decision before it can continue.
+
 ## Publishing documentation (maintainers)
 
 Documentation deploys to GitHub Pages via **GitHub Actions** when changes land on `main`. In the GitHub repo, enable **Settings → Pages → Build and deployment → Source: GitHub Actions** once (no branch-based `/docs` hosting required for the built site).
