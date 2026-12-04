@@ -148,6 +148,9 @@ A few labels drive the repository's `baizhi` automation and its review loop:
 - `baizhi:changes-requested` — the automated review requested changes on the pull request.
 - `baizhi:approved` — the automated review approved the pull request.
 - `baizhi:needs-human` — the automation stopped and needs a maintainer decision before it can continue.
+- `baizhi:review` — requests an automated review of the pull request.
+- `baizhi:autofix` — allows the bot to push fixes to the pull request.
+- `baizhi/round-1` .. `baizhi/round-3` — the round of the fix loop the pull request is currently in.
 
 ## Publishing documentation (maintainers)
 
