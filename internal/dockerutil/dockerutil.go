@@ -6,7 +6,8 @@
 // packages cannot drift. The inspection helpers are implementation details;
 // the exported surface is Converge plus the small set of probe/deploy helpers
 // the two adapters actually call. Gateway resolution and bind selection share
-// one core (bindGateway) so reporting and deploy paths cannot disagree.
+// one rule core (bindGatewayWith) so reporting and deploy paths cannot
+// disagree.
 package dockerutil
 
 import (
@@ -87,23 +88,33 @@ func layoutCurrent(h *host.Host, cname, label, rev string) (bool, error) {
 	return strings.TrimSpace(out) == rev, nil
 }
 
-// bindGateway resolves the service bind address and the docker0 gateway in one
-// place. An explicit bind wins. Otherwise the gateway is the bind address; when
-// none is found it falls back to 0.0.0.0 and gatewayMissing is true. gw carries
+// bindGatewayWith is the shared bind-selection rule: an explicit bind wins
+// verbatim; the auto path binds whatever resolve() returns, falling back to
+// 0.0.0.0 with gatewayMissing set when it finds nothing. resolve runs only on
+// the auto path, so an explicit bind never pays a gateway lookup. gw carries
 // the resolved gateway only on the auto path that found one, so callers that
 // build a runner-facing URL skip a second round-trip; it is empty for an
-// explicit bind or the fallback. Both the reporting (EffectiveBind) and
-// deploy-time (ResolveBind) paths share this core so their gateway/fallback
-// logic cannot drift.
-func bindGateway(h *host.Host, bind string) (addr, gw string, gatewayMissing bool) {
+// explicit bind or the fallback. Every bind path goes through here —
+// reporting (EffectiveBind, GatewayOnce.EffectiveBind) and deploy time
+// (ResolveBind) — so their gateway/fallback logic cannot drift.
+func bindGatewayWith(bind string, resolve func() string) (addr, gw string, gatewayMissing bool) {
 	if bind != "" {
 		return bind, "", false
 	}
-	gwIP, err := ResolveGatewayIP(h)
-	if err != nil || gwIP == "" {
-		return "0.0.0.0", "", true
+	if ip := resolve(); ip != "" {
+		return ip, ip, false
 	}
-	return gwIP, gwIP, false
+	return "0.0.0.0", "", true
+}
+
+// bindGateway applies the shared bind rule with a live docker0 gateway resolve
+// over SSH; a resolve error reads as "no gateway" — the same fallback shape
+// deploy callers already handle.
+func bindGateway(h *host.Host, bind string) (addr, gw string, gatewayMissing bool) {
+	return bindGatewayWith(bind, func() string {
+		ip, _ := ResolveGatewayIP(h)
+		return ip
+	})
 }
 
 // EffectiveBind resolves the bind address a service deploy actually chose: an
@@ -112,6 +123,45 @@ func bindGateway(h *host.Host, bind string) (addr, gw string, gatewayMissing boo
 // describe an existing deployment rather than make one.
 func EffectiveBind(h *host.Host, bind string) string {
 	addr, _, _ := bindGateway(h, bind)
+	return addr
+}
+
+// GatewayOnce memoizes the docker0 gateway resolve for one host pass. Doctor's
+// per-host walk needs the gateway at several points (runner-facing URLs, bind
+// reporting); each point previously paid its own SSH round-trip, so passes
+// that share one GatewayOnce resolve it at first use instead of once per
+// point. Not safe for concurrent use — a host pass is sequential.
+type GatewayOnce struct {
+	h    *host.Host
+	ip   string
+	done bool
+}
+
+// NewGatewayOnce returns a memoized docker0 gateway resolver for h.
+func NewGatewayOnce(h *host.Host) *GatewayOnce {
+	return &GatewayOnce{h: h}
+}
+
+// IP returns the docker0 gateway IP, resolving it over SSH on first use and
+// serving the memoized value afterwards. A host without docker0 yields ""
+// and is memoized (the resolve succeeded and found nothing); a transport
+// failure also yields "" but stays unmemoized, so the next caller retries
+// instead of the whole pass inheriting one transient SSH error.
+func (g *GatewayOnce) IP() string {
+	if !g.done {
+		if ip, err := ResolveGatewayIP(g.h); err == nil {
+			g.ip, g.done = ip, true
+		}
+	}
+	return g.ip
+}
+
+// EffectiveBind is EffectiveBind sharing the memoized resolve: an explicit
+// bind wins without ever resolving, the auto path binds the memoized gateway
+// IP (0.0.0.0 when no gateway was found). The rule is bindGatewayWith itself,
+// so what doctor reports is exactly what a deploy would bind.
+func (g *GatewayOnce) EffectiveBind(bind string) string {
+	addr, _, _ := bindGatewayWith(bind, g.IP)
 	return addr
 }
 

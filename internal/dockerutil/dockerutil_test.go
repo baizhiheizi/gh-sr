@@ -104,6 +104,112 @@ func TestEffectiveBind(t *testing.T) {
 	})
 }
 
+// TestGatewayOnce pins the memo contract the doctor host pass relies on: one
+// SSH resolve serves every consumer, an explicit bind never resolves, an
+// empty-but-successful resolve (no docker0) is memoized, and a transport
+// failure is left unmemoized so the next caller retries instead of the whole
+// pass inheriting one transient SSH error.
+func TestGatewayOnce(t *testing.T) {
+	t.Parallel()
+
+	t.Run("resolves once and memoizes", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				return gwOutput, nil
+			}
+			return "", nil
+		}}
+		g := NewGatewayOnce(newUtilHost(t, mock))
+		for i := 0; i < 2; i++ {
+			if got := g.IP(); got != "172.17.0.1" {
+				t.Errorf("IP() call %d = %q; want 172.17.0.1", i+1, got)
+			}
+		}
+		if got := g.EffectiveBind(""); got != "172.17.0.1" {
+			t.Errorf("EffectiveBind auto = %q; want 172.17.0.1", got)
+		}
+		if calls != 1 {
+			t.Errorf("memo must serve every consumer with one resolve, got %d", calls)
+		}
+	})
+
+	t.Run("explicit bind never resolves", func(t *testing.T) {
+		t.Parallel()
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			t.Error("explicit bind must not resolve the gateway")
+			return gwOutput, nil
+		}}
+		g := NewGatewayOnce(newUtilHost(t, mock))
+		if got := g.EffectiveBind("192.168.5.10"); got != "192.168.5.10" {
+			t.Errorf("explicit bind = %q; want 192.168.5.10", got)
+		}
+	})
+
+	t.Run("no docker0 memoizes the empty resolve", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				return "device not found\n", nil
+			}
+			return "", nil
+		}}
+		g := NewGatewayOnce(newUtilHost(t, mock))
+		if got := g.IP(); got != "" {
+			t.Errorf("no docker0 = %q; want empty", got)
+		}
+		if got := g.IP(); got != "" {
+			t.Errorf("memoized no docker0 = %q; want empty", got)
+		}
+		if got := g.EffectiveBind(""); got != "0.0.0.0" {
+			t.Errorf("fallback bind = %q; want 0.0.0.0", got)
+		}
+		if calls != 1 {
+			t.Errorf("a successful empty resolve is memoized, got %d resolves", calls)
+		}
+	})
+
+	t.Run("transport failure is retried, not memoized", func(t *testing.T) {
+		t.Parallel()
+		calls := 0
+		fail := true
+		mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "ip -4 -o addr show docker0") {
+				calls++
+				if fail {
+					return "", io.EOF
+				}
+				return gwOutput, nil
+			}
+			return "", nil
+		}}
+		g := NewGatewayOnce(newUtilHost(t, mock))
+		if got := g.IP(); got != "" {
+			t.Errorf("failing resolve = %q; want empty", got)
+		}
+		if got := g.IP(); got != "" {
+			t.Errorf("failing resolve retry = %q; want empty", got)
+		}
+		if calls != 2 {
+			t.Errorf("a transport failure must not be memoized, got %d resolves", calls)
+		}
+		fail = false
+		if got := g.IP(); got != "172.17.0.1" {
+			t.Errorf("recovered resolve = %q; want 172.17.0.1", got)
+		}
+		if got := g.EffectiveBind(""); got != "172.17.0.1" {
+			t.Errorf("recovered EffectiveBind = %q; want 172.17.0.1", got)
+		}
+		if calls != 3 {
+			t.Errorf("recovery must be memoized, got %d resolves", calls)
+		}
+	})
+}
+
 func TestResolveBind(t *testing.T) {
 	t.Parallel()
 

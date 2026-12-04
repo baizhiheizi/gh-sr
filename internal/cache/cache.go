@@ -114,6 +114,13 @@ func (s Settings) RunnerURL(h *host.Host) string {
 	return s.runnerURL(gw)
 }
 
+// RunnerURLWithGateway is RunnerURL with the docker0 gateway served from a
+// memoized resolve — `gh sr doctor` shares one gateway round-trip across a
+// host pass instead of paying one per URL.
+func (s Settings) RunnerURLWithGateway(g *dockerutil.GatewayOnce) string {
+	return s.runnerURL(g.IP())
+}
+
 // runnerURL is the URL form of RunnerURL using a pre-resolved docker0 gateway
 // IP — let callers that already need the gateway (Inspect, deploy) avoid a
 // second SSH round-trip to resolve it again.

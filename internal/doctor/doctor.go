@@ -426,6 +426,10 @@ func runnerContainerHasEnv(h *host.Host, cname, key string) (bool, error) {
 // passed through so agentic container probes include the cache-env check only
 func runHostChecks(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result, cacheSet *cache.Settings, cacheEnabled bool, mirrorSet *registry.Settings, extras containerExtras) {
 	hostRunners := runnersForHost(runners, hostName)
+	// One docker0 gateway resolve shared by every check that needs it this
+	// pass (runner-facing URLs, bind reporting) — each previously paid its
+	// own SSH round-trip.
+	gw := dockerutil.NewGatewayOnce(h)
 	if h.OS == "linux" {
 		checkHostDNS(w, hostName, h, r)
 	}
@@ -443,8 +447,8 @@ func runHostChecks(w io.Writer, hostName string, h *host.Host, runners []config.
 			if hasContainerAgenticRunners(hostRunners) {
 				checkContainerAgenticInnerHygiene(w, hostName, h, runners, r, cacheEnabled)
 			}
-			checkCacheReachability(w, hostName, h, hostRunners, cacheSet, r)
-			checkRegistryMirror(w, hostName, h, hostRunners, mirrorSet, r)
+			checkCacheReachability(w, hostName, h, hostRunners, cacheSet, gw, r)
+			checkRegistryMirror(w, hostName, h, hostRunners, mirrorSet, gw, r)
 			checkContainerExtras(w, hostName, h, hostRunners, extras, r)
 		}
 	}
@@ -842,7 +846,7 @@ func cacheGateSummary(cacheEnabled bool) string {
 // healthy from the host, and — probed from inside a container-mode runner —
 // actually reachable where it matters. Skipped entirely when the cache is
 // disabled (runners then use GitHub's cache service).
-func checkCacheReachability(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, r *Result) {
+func checkCacheReachability(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, gw *dockerutil.GatewayOnce, r *Result) {
 	if s == nil {
 		return
 	}
@@ -864,10 +868,10 @@ func checkCacheReachability(w io.Writer, hostName string, h *host.Host, hostRunn
 		return
 	}
 	printLine(w, sevOK, hostName, fmt.Sprintf("cache: healthy at %s (storage %s)", info.URL, info.StoragePath))
-	probeCacheFromRunner(w, hostName, h, hostRunners, s, r)
+	probeCacheFromRunner(w, hostName, h, hostRunners, s, gw, r)
 
 	// A 0.0.0.0 bind means the cache API answers on every host interface.
-	if dockerutil.EffectiveBind(h, s.BindAddr) == "0.0.0.0" {
+	if gw.EffectiveBind(s.BindAddr) == "0.0.0.0" {
 		r.warnf(w, hostName, "cache: bound to 0.0.0.0 — the cache API is reachable from your LAN; set cache.bind_addr (e.g. the docker0 gateway IP) in runners.yml")
 	}
 }
@@ -919,12 +923,12 @@ func probeFromRunnerContainer(
 // failing so "curl cannot connect" is distinguishable from "container not
 // running" (the latter is already reported by the runner checks and only
 // warns here).
-func probeCacheFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, r *Result) {
+func probeCacheFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, gw *dockerutil.GatewayOnce, r *Result) {
 	inst := firstContainerInstance(hostRunners)
 	if inst == "" {
 		return
 	}
-	url := s.RunnerURL(h)
+	url := s.RunnerURLWithGateway(gw)
 	if url == "" {
 		return
 	}
@@ -938,7 +942,7 @@ func probeCacheFromRunner(w io.Writer, hostName string, h *host.Host, hostRunner
 	// already-quoted `sh -c` payload and silently rewrites the request.
 	script := fmt.Sprintf("curl -fsS -m 5 %s/health || echo PROBE_FAIL", strings.TrimSuffix(url, "/"))
 	probeFromRunnerContainer(w, hostName, h, cname, "cache", script, probeFailed, sevFail, func() string {
-		bind := dockerutil.EffectiveBind(h, s.BindAddr)
+		bind := gw.EffectiveBind(s.BindAddr)
 		return fmt.Sprintf(
 			"cache: not reachable from runner container %s at %s (host-side health is fine — the host INPUT firewall is blocking container traffic); allow it with: sudo ufw allow in on docker0 to %s port %d proto tcp comment 'allow-docker-cache' (or the equivalent nftables/iptables rule), then run: gh sr cache deploy && gh sr rebuild %s",
 			cname, url, bind, s.EffectivePort(), inst)
@@ -952,11 +956,11 @@ func probeCacheFromRunner(w io.Writer, hostName string, h *host.Host, hostRunner
 // daemon.json written at container start), and that prefetch-target mirrors
 // are reachable from runners too. Skipped entirely when the mirror section is
 // disabled (runners pull from Docker Hub directly).
-func checkRegistryMirror(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, r *Result) {
+func checkRegistryMirror(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, gw *dockerutil.GatewayOnce, r *Result) {
 	if s == nil {
 		return
 	}
-	mirrors, err := registry.Inspect(h, *s)
+	mirrors, err := registry.InspectWithGateway(h, *s, gw)
 	if err != nil {
 		r.warnf(w, hostName, "registry: inspect failed: %v", err)
 		return
@@ -987,11 +991,11 @@ func checkRegistryMirror(w io.Writer, hostName string, h *host.Host, hostRunners
 			probeMirrorURLFromRunner(w, hostName, h, hostRunners, m.Info.URL, label, r)
 		}
 	}
-	probeRegistryFromRunner(w, hostName, h, hostRunners, s, r)
+	probeRegistryFromRunner(w, hostName, h, hostRunners, s, gw, r)
 	checkOrphanMirrors(w, hostName, h, s, r)
 
 	// A 0.0.0.0 bind means the mirror answers on every host interface.
-	if dockerutil.EffectiveBind(h, s.BindAddr) == "0.0.0.0" {
+	if gw.EffectiveBind(s.BindAddr) == "0.0.0.0" {
 		r.warnf(w, hostName, "registry: bound to 0.0.0.0 — the mirror is reachable from your LAN; set registry_mirror.bind_addr (e.g. the docker0 gateway IP) in runners.yml")
 	}
 }
@@ -1033,12 +1037,12 @@ func checkOrphanMirrors(w io.Writer, hostName string, h *host.Host, s *registry.
 // actually carries GH_SR_REGISTRY_MIRROR — the env is baked at docker create,
 // so containers created before the mirror was enabled keep pulling from
 // Docker Hub until recreated.
-func probeRegistryFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, r *Result) {
+func probeRegistryFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, gw *dockerutil.GatewayOnce, r *Result) {
 	inst := firstContainerInstance(hostRunners)
 	if inst == "" {
 		return
 	}
-	url := s.RunnerURL(h)
+	url := s.RunnerURLWithGateway(gw)
 	if url == "" {
 		return
 	}
@@ -1049,7 +1053,7 @@ func probeRegistryFromRunner(w io.Writer, hostName string, h *host.Host, hostRun
 	}
 	script := fmt.Sprintf("curl -fsS -m 5 -o /dev/null -w %%{http_code} %s/v2/ || echo PROBE_FAIL", strings.TrimSuffix(url, "/"))
 	probeFromRunnerContainer(w, hostName, h, cname, "registry", script, http200ProbeFailed, sevFail, func() string {
-		bind := dockerutil.EffectiveBind(h, s.BindAddr)
+		bind := gw.EffectiveBind(s.BindAddr)
 		return fmt.Sprintf(
 			"registry: not reachable from runner container %s at %s (host-side health is fine — the host INPUT firewall is blocking container traffic); allow it with: sudo ufw allow in on docker0 to %s port %d proto tcp comment 'allow-docker-registry-mirror' (or the equivalent nftables/iptables rule)",
 			cname, url, bind, s.EffectivePort())
