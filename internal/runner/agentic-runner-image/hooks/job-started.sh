@@ -31,18 +31,33 @@
 #
 # The hook runs as the runner user and talks to the inner dockerd through the
 # /var/run/docker.sock socket (group `docker`, which the runner is in). Never
-# removes images / volumes — the /runner-state/docker-data image cache is
-# preserved so the job does not re-pull gh-aw's images.
+# removes images / named volumes — the /runner-state/docker-data image cache is
+# preserved so the job does not re-pull gh-aw's images. Dangling ANONYMOUS volumes
+# are swept (step 1b): they are the previous jobs' leaked service-container
+# volumes, nothing can reference them any more.
 
 set +e
 
 log() { echo "[gh-sr:job-started] $*"; }
 
-# 1. Aggressive reset — safe because no job is running on this runner yet.
+# 1. Aggressive reset — safe because no job is running on this runner yet. `-v`
+#    takes each container's anonymous volumes with it; they are garbage once the
+#    container is gone.
 log "resetting inner environment to a pristine state (image cache preserved)..."
-docker ps -aq 2>/dev/null | xargs -r docker rm -f >/dev/null 2>&1
+docker ps -aq 2>/dev/null | xargs -r docker rm -f -v >/dev/null 2>&1
 docker network prune -f >/dev/null 2>&1
 rm -rf /tmp/gh-aw >/dev/null 2>&1
+
+# 1b. Sweep anonymous volumes leaked by earlier jobs. The runner removes the
+#     workflow `services:` containers itself — AFTER job-completed.sh ran, and
+#     without `-v` — and gh-aw's generated service step pre-cleans with
+#     `docker rm -f` without `-v`, so every job that ran postgres/redis left an
+#     anonymous volume behind (a postgres data dir is ~1.1 GB; one fleet
+#     accumulated 11k of them, ~2.3 TiB). No job is running here, so every
+#     dangling anonymous volume is garbage; the 64-hex name filter keeps named
+#     volumes (and the image cache) untouched, and works the same on Docker < 23
+#     where the built-in volume prune would also drop unused named volumes.
+docker volume ls -qf dangling=true 2>/dev/null | grep -E '^[0-9a-f]{64}$' | xargs -r -n 100 docker volume rm >/dev/null 2>&1
 
 # 2. Repair _work ownership so a root-privileged job cannot poison the next one.
 RUNNER_WORK_DIR="/runner-state/_work"

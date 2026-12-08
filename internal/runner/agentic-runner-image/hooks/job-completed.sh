@@ -9,13 +9,18 @@
 # IMPORTANT:
 #   * Always exit 0. A non-zero exit from this hook fails an otherwise-successful
 #     job (there is no continue-on-error for runner hooks).
-#   * Never remove images / volumes. The inner Docker image-layer cache under
+#   * Never remove images / named volumes. The inner Docker image-layer cache under
 #     /runner-state/docker-data is the persistent cache that lets the next job
-#     start without re-pulling gh-aw's (large) images. We only remove containers,
-#     unused networks, and the /tmp/gh-aw runtime tree.
+#     start without re-pulling gh-aw's (large) images. We only remove containers
+#     — WITH their anonymous volumes (`docker rm -f -v`): a postgres/redis service
+#     container's anonymous data volume is garbage the moment its container is
+#     gone, and one fleet accumulated 11k of them (~2.3 TiB) because nothing
+#     did this —, unused networks, and the /tmp/gh-aw runtime tree.
 #   * Scope container removal to gh-aw / AWF names so we do not race the runner's
-#     own teardown of workflow `services:` containers. `docker network prune`
-#     only touches networks with no attached containers, so it is safe here too.
+#     own teardown of workflow `services:` containers (which happens AFTER this
+#     hook and without `-v`; their leaked volumes are swept by job-started.sh at
+#     the next job). `docker network prune` only touches networks with no attached
+#     containers, so it is safe here too.
 #   * gh-aw's default `docker` sandbox profile runs AWF rootless — no iptables
 #     rules are installed at job runtime (isolation is pure inner-Docker
 #     topology), so there is nothing to flush here.
@@ -31,9 +36,10 @@ log() { echo "[gh-sr:job-completed] $*"; }
 
 log "tearing down gh-aw/AWF runtime state (image cache preserved)..."
 
-# 1. Remove gh-aw / AWF containers by name.
+# 1. Remove gh-aw / AWF containers by name, together with their anonymous volumes
+#    (gh-aw-postgres / gh-aw-redis from the generated `services:` step).
 for filter in 'name=awmg-' 'name=awf-' 'name=gh-aw'; do
-    docker ps -aq --filter "$filter" 2>/dev/null | xargs -r docker rm -f >/dev/null 2>&1
+    docker ps -aq --filter "$filter" 2>/dev/null | xargs -r docker rm -f -v >/dev/null 2>&1
 done
 
 # 2. Defense-in-depth: also remove gh-aw / AWF containers by ancestor image, in case one
@@ -43,7 +49,7 @@ for img in ghcr.io/github/gh-aw-mcpg \
            ghcr.io/github/gh-aw-firewall/agent \
            ghcr.io/github/gh-aw-firewall/squid \
            ghcr.io/github/gh-aw-firewall/api-proxy; do
-    docker ps -aq --filter "ancestor=$img" 2>/dev/null | xargs -r docker rm -f >/dev/null 2>&1
+    docker ps -aq --filter "ancestor=$img" 2>/dev/null | xargs -r docker rm -f -v >/dev/null 2>&1
 done
 
 # 3. Kill any lingering AWF service-bridge waiter armed by job-started. The

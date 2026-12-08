@@ -598,20 +598,35 @@ func TestAgenticRunnerJobHooksReset(t *testing.T) {
 		"ghcr.io/github/gh-aw-firewall/agent",
 		"ghcr.io/github/gh-aw-firewall/api-proxy",
 		"exit 0",
+		// Containers go with their anonymous volumes (gh-aw-postgres/redis data).
+		"docker rm -f -v",
 	} {
 		if !strings.Contains(agenticRunnerJobCompletedHook, want) {
 			t.Fatalf("job-completed hook must contain %q", want)
 		}
+	}
+	if strings.Contains(agenticRunnerJobCompletedHook, "docker rm -f >") {
+		t.Fatal("job-completed hook must remove containers with `docker rm -f -v` so their anonymous volumes go too")
 	}
 	for _, want := range []string{
 		"docker ps -aq",
 		"docker network prune -f",
 		"rm -rf /tmp/gh-aw",
 		"docker info",
+		// Leftover containers go with their anonymous volumes, and the previous
+		// job's leaked anonymous volumes (runner/gh-aw remove `services:`
+		// containers without `-v`) are swept before the new job starts.
+		"docker rm -f -v",
+		"docker volume ls -qf dangling=true",
+		"grep -E '^[0-9a-f]{64}$'",
+		"docker volume rm",
 	} {
 		if !strings.Contains(agenticRunnerJobStartedHook, want) {
 			t.Fatalf("job-started hook must contain %q", want)
 		}
+	}
+	if strings.Contains(agenticRunnerJobStartedHook, "docker rm -f >") {
+		t.Fatal("job-started hook must remove containers with `docker rm -f -v` so their anonymous volumes go too")
 	}
 }
 

@@ -92,7 +92,7 @@ func awfInnerHygieneChecks(outerContainer string) []awfHygieneCheck {
 			Remediation: fmt.Sprintf(`Clean up inside the runner container (outer name %s):
 
   docker exec -it %s bash
-  docker ps -a --filter "name=awmg-mcpg" --filter "name=awf-" --filter "name=gh-aw" --format '{{.ID}}' | xargs -r docker rm -f`, outerContainer, outerContainer),
+  docker ps -a --filter "name=awmg-mcpg" --filter "name=awf-" --filter "name=gh-aw" --format '{{.ID}}' | xargs -r docker rm -f -v`, outerContainer, outerContainer),
 		},
 		{
 			Name:    "orphan-agentic-networks",
