@@ -272,6 +272,7 @@ func buildDirSizesBatchPOSIXScript(instances []string, containers map[string]boo
 	b.WriteString("    esac\n")
 	b.WriteString(`  done <<< "$out"` + "\n")
 	b.WriteString("  docker=$docker_du\n")
+	b.WriteString("  cdock=\"\"\n")
 	b.WriteString(containerMeasureBlock(containers))
 	b.WriteString(noDataCowMeasureBlock())
 	b.WriteString(`  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$inst" "$total" "$work" "$temp" "$docker" "$dangling" "$nocow"` + "\n")
@@ -289,11 +290,11 @@ func buildDirSizesBatchPOSIXScript(instances []string, containers map[string]boo
 // comparison rather than a `case` pattern so a `*` in a safe-set name cannot
 // glob-match another instance.
 //
-// The inner command prints two lines: `du -sk` of docker-data (the instance
-// dir is mounted at /runner-state in the container) and the count of
-// dangling anonymous volumes (64-hex names, i.e. never a named volume). A
-// missing container or a down inner dockerd yields no parseable numbers, and
-// the du-derived figures stand.
+// The inner command prints three lines: `du -sk` of docker-data (the instance
+// dir is mounted at /runner-state in the container), the count of dangling
+// anonymous volumes (64-hex names, i.e. never a named volume), and whether
+// docker-data carries nodatacow (1/0). A missing container or a down inner
+// dockerd yields no parseable numbers, and the du-derived figures stand.
 func containerMeasureBlock(containers map[string]bool) string {
 	var b strings.Builder
 	b.WriteString("  cname=\"\"\n")
@@ -314,9 +315,12 @@ func containerMeasureBlock(containers map[string]bool) string {
 	}
 	b.WriteString(`; then cname="gh-sr-$inst"; fi` + "\n")
 	b.WriteString(`  if [ -n "$cname" ] && command -v docker >/dev/null 2>&1; then` + "\n")
-	b.WriteString("    cout=$(docker exec \"$cname\" sh -c 'du -sk /runner-state/docker-data 2>/dev/null | cut -f1; docker volume ls -qf dangling=true 2>/dev/null | grep -cE \"^[0-9a-f]{64}$\"' 2>/dev/null || true)\n")
+	b.WriteString("    cout=$(docker exec \"$cname\" sh -c 'du -sk /runner-state/docker-data 2>/dev/null | cut -f1; docker volume ls -qf dangling=true 2>/dev/null | grep -cE \"^[0-9a-f]{64}$\"; lsattr -d /runner-state/docker-data 2>/dev/null | cut -c1-20 | grep -q C && echo 1 || echo 0' 2>/dev/null || true)\n")
 	b.WriteString(`    csize=$(printf '%s\n' "$cout" | sed -n 1p | tr -d '[:space:]')` + "\n")
 	b.WriteString(`    cdang=$(printf '%s\n' "$cout" | sed -n 2p | tr -d '[:space:]')` + "\n")
+	// Third line: whether docker-data (root-owned 0700, so only readable from
+	// inside the container) carries nodatacow; consumed by noDataCowMeasureBlock.
+	b.WriteString(`    cdock=$(printf '%s\n' "$cout" | sed -n 3p | tr -d '[:space:]')` + "\n")
 	// Replace the host-side docker-data figure with the in-container one and
 	// fold it into the total (du's total excluded an unreadable docker-data).
 	b.WriteString(`    case "$csize" in ''|*[!0-9]*) ;; *) docker=$((csize * 1024)); total=$((total - docker_du + docker)); if [ "$total" -lt 0 ]; then total=0; fi ;; esac` + "\n")
@@ -329,22 +333,23 @@ func containerMeasureBlock(containers map[string]bool) string {
 // whether the instance dir and its docker-data subdir are nodatacow on btrfs
 // (the flag gh-sr sets at instance creation and rebuild, see
 // hostshell.PosixNoDataCow). Off btrfs, or without lsattr, the field stays
-// -1 ("unknown") so doctor never warns on hosts where the flag is moot.
-// Directories only: files inherit the flag from their directory, so the
-// docker-data subdir is what decides whether the inner Docker's synced
-// writes (containerd bolt DB, overlayfs upper dirs) still pay COW +
-// compression.
+// -1 ("unknown") so doctor never warns on hosts where the flag is moot. The
+// instance dir is checked here as the host user; docker-data is root-owned
+// 0700 (the inner dockerd creates it), so its flag is read from inside the
+// container by containerMeasureBlock ($cdock: "1"/"0", or "" when there is
+// no container to ask — then it does not weigh in). Directories only: files
+// inherit the flag from their directory, so docker-data is what decides
+// whether the inner Docker's synced writes (containerd bolt DB, overlayfs
+// upper dirs) still pay COW + compression.
 func noDataCowMeasureBlock() string {
 	return `  nocow=-1
   if [ "$(stat -f -c %T "$dir" 2>/dev/null)" = "btrfs" ] && command -v lsattr >/dev/null 2>&1; then
-    nocow=1
-    for sub in "" docker-data; do
-      p="$dir"
-      [ -n "$sub" ] && p="$dir/$sub"
-      if [ -d "$p" ]; then
-        case "$(lsattr -d "$p" 2>/dev/null | cut -c1-20)" in *C*) ;; *) nocow=0 ;; esac
-      fi
-    done
+    case "$(lsattr -d "$dir" 2>/dev/null | cut -c1-20)" in
+      *C*) nocow=1 ;;
+      "")   nocow=-1 ;;
+      *)    nocow=0 ;;
+    esac
+    if [ "$nocow" = "1" ] && [ "$cdock" = "0" ]; then nocow=0; fi
   fi
 `
 }

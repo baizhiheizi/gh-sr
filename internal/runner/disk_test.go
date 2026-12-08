@@ -1101,7 +1101,7 @@ func TestBuildDirSizesBatchPOSIXScript_containerMeasurement(t *testing.T) {
 		t.Fatalf("instance matching must not use a case/glob pattern (a `*` in a safe-set name would over-match):\n%s", s)
 	}
 	// nodatacow probe: btrfs-only, instance dir + docker-data, 7th field.
-	for _, want := range []string{`stat -f -c %T "$dir"`, "command -v lsattr", `lsattr -d "$p"`, "*C*", `"$nocow"`} {
+	for _, want := range []string{`stat -f -c %T "$dir"`, "command -v lsattr", `lsattr -d "$dir"`, "lsattr -d /runner-state/docker-data", `sed -n 3p`, `"$cdock"`, "*C*) nocow=1", `"$nocow"`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing nodatacow probe %q in script:\n%s", want, s)
 		}
