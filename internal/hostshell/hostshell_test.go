@@ -291,3 +291,25 @@ func TestScheduledTaskState(t *testing.T) {
 		}
 	})
 }
+
+// TestPosixNoDataCow pins the btrfs-guarded nodatacow snippet: quoted path,
+// chattr availability + btrfs test so non-btrfs hosts stay silent, and the
+// best-effort `|| true` so a root-owned directory never fails the caller.
+func TestPosixNoDataCow(t *testing.T) {
+	t.Parallel()
+	s := PosixNoDataCow("/home/u/.gh-sr/cache")
+	for _, want := range []string{
+		"command -v chattr >/dev/null 2>&1",
+		`[ -d '/home/u/.gh-sr/cache' ]`,
+		`[ "$(stat -f -c %T '/home/u/.gh-sr/cache' 2>/dev/null)" = "btrfs" ]`,
+		"chattr +C '/home/u/.gh-sr/cache' >/dev/null 2>&1 || true",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in: %s", want, s)
+		}
+	}
+	// A path with a single quote must still be a single shell word.
+	if !strings.Contains(PosixNoDataCow("it's"), `'it'\''s'`) {
+		t.Errorf("path with a quote must be single-quote escaped: %s", PosixNoDataCow("it's"))
+	}
+}

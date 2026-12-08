@@ -604,6 +604,46 @@ func TestCheckRunnerDiskUsage_warnsOrphanOverThreshold(t *testing.T) {
 	}
 }
 
+// TestCheckRunnerDiskUsage_warnsMissingNoDataCow pins the btrfs nodatacow
+// warning: the batch script's seventh field is 0 when the instance dir (or
+// docker-data) lacks `chattr +C`, which is what keeps the inner Docker's
+// synced metadata writes on the COW + compression path; 1 (set) and -1 (not
+// btrfs / unknown) must stay silent.
+func TestCheckRunnerDiskUsage_warnsMissingNoDataCow(t *testing.T) {
+	t.Parallel()
+	run := func(nocow string) (string, Result) {
+		h := host.NewHost("linux", config.HostConfig{OS: "linux", Addr: "local"})
+		h.SetConn(&testutil.MockExecutor{
+			RunFn: func(cmd string) (string, error) {
+				if strings.Contains(cmd, `ls -1 "$HOME/.gh-sr/runners"`) {
+					return "ci-1\n", nil
+				}
+				if strings.Contains(cmd, "for inst in") {
+					return "ci-1\t4096\t1024\t0\t2048\t0\t" + nocow + "\n", nil
+				}
+				return "", nil
+			},
+		})
+		var buf strings.Builder
+		var r Result
+		checkRunnerDiskUsage(&buf, "linux", h, nil, &r)
+		return buf.String(), r
+	}
+	out, r := run("0")
+	if !strings.Contains(out, "without nodatacow") || !strings.Contains(out, "chattr +C") {
+		t.Fatalf("expected nodatacow warning, got:\n%s", out)
+	}
+	if r.Warn != 1 {
+		t.Fatalf("expected 1 warn, got %+v", r)
+	}
+	for _, silent := range []string{"1", "-1"} {
+		out, r := run(silent)
+		if strings.Contains(out, "nodatacow") || r.Warn != 0 {
+			t.Fatalf("nocow=%s must stay silent, got warn=%d:\n%s", silent, r.Warn, out)
+		}
+	}
+}
+
 func TestPrintAgenticFailures_SeverityError(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer

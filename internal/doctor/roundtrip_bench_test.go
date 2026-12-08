@@ -129,7 +129,7 @@ func doctorRunFn(instances []string) func(cmd string) (string, error) {
 			return doctorHealthyBatchReply(), nil
 		case strings.Contains(cmd, "{{.State.Status}}|{{.Config.Image}}"):
 			return doctorCacheOneShotReply(), nil
-		case strings.Contains(cmd, "# ghsr-batch-disk-v2"):
+		case strings.Contains(cmd, "# ghsr-batch-disk-v3"):
 			var b strings.Builder
 			for _, inst := range batchScriptInstances(cmd, "for inst in") {
 				fmt.Fprintf(&b, "%s\t4096\t1024\t512\t2048\n", inst)

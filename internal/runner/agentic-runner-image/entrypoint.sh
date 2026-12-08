@@ -229,6 +229,25 @@ for i in $(seq 1 "${DOCKERD_START_TIMEOUT}"); do
         rm -f "${BOOTSTRAP_FAILED_FILE}"
         break
     fi
+    # dockerd itself gives containerd a hard-coded 15 s to come up (moby
+    # libcontainerd startupTimeout). On an IO-saturated disk containerd can
+    # miss it and dockerd exits with "failed to start containerd: timeout
+    # waiting for containerd to start"; polling a dead daemon for the rest of
+    # the window only delays the retry (285 s of nothing with a 300 s window),
+    # so fail this attempt as soon as dockerd is gone and let the restart
+    # policy / next attempt try again. dockerd.log (stderr above) carries the
+    # reason; the second docker info guards against a daemon that finished
+    # shutting down after a successful handshake.
+    if ! kill -0 "${DOCKERD_PID}" 2>/dev/null; then
+        sleep 1
+        if docker info &>/dev/null 2>&1; then
+            echo "[entrypoint] dockerd is up"
+            rm -f "${DOCKERD_FAILURES_FILE}" "${BOOTSTRAP_FAILED_FILE}"
+            break
+        fi
+        echo "[entrypoint] dockerd exited during startup (see /runner-state/dockerd.log); retrying" >&2
+        exit 1
+    fi
     if [ "$i" -eq "${DOCKERD_START_TIMEOUT}" ]; then
         _failures=0
         if [ -f "${DOCKERD_FAILURES_FILE}" ]; then

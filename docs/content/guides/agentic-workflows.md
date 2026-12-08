@@ -230,6 +230,8 @@ Each runner container bind-mounts `$HOME/.gh-sr/runners/<instance>` at `/runner-
 
 The gh-aw runtime tree `/tmp/gh-aw` lives inside the container rootfs and is wiped before/after every job by the reset hooks — it is per-job scratch, never the cache.
 
+On btrfs hosts gh-sr marks the instance dir, `docker-data`, `_work`, `_temp` and the cache storage dir as **nodatacow** (`chattr +C`, at container create / rebuild and cache deploy): the inner Docker's synced metadata writes (containerd's bolt DB, overlayfs upper dirs) otherwise pay COW + compression on every fsync, which on a single-disk host under CI load turned `docker run` into minutes. Existing files keep their extents until rewritten; `gh sr doctor` warns about runner dirs that lack the flag. If the inner dockerd is slow to come up on an IO-saturated host, raise `container_runner_image.dockerd_start_timeout_seconds` (max 300) and `bootstrap_max_retries` (max 20) — but note moby gives containerd a hard-coded 15 s to start, so a container that misses that window restarts (the entrypoint now retries immediately instead of waiting the window out).
+
 ### Disk cleanup
 
 When `docker-data` or `_work` grow large (common on busy agentic fleets), use:

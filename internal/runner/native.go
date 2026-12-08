@@ -310,7 +310,11 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 		} else {
 			tarball := fmt.Sprintf("%s/ghsr-runner-%s-%s.tar.gz", h.TempDir(), name, version)
 			fmt.Fprintf(m.out(), "  %s: downloading runner v%s...\n", name, version)
-			if _, err := h.Run(fmt.Sprintf("mkdir -p %s", dir)); err != nil {
+			// nodatacow on btrfs: the native runner's _work/_temp are the same
+			// fsync-heavy checkouts and scratch as the container ones (see
+			// hostshell.PosixNoDataCow); the dir is empty here, so everything the
+			// runner creates in it inherits the flag.
+			if _, err := h.Run(fmt.Sprintf("mkdir -p %s\n%s", dir, hostshell.PosixNoDataCow(dir))); err != nil {
 				return fmt.Errorf("creating runner directory: %w", err)
 			}
 			cmds := fmt.Sprintf(

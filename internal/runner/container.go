@@ -812,6 +812,7 @@ func (m *Manager) createContainerInstance(h *host.Host, rc config.RunnerConfig, 
 	// NOT cap block-device I/O; Docker's `docker create` has no flag for it.
 	cmd := fmt.Sprintf(`
 mkdir -p %s
+%s
 docker create \
   --name %s \
   --privileged \
@@ -826,6 +827,7 @@ docker create \
   -e GH_SR_RUNNER_EPHEMERAL=%s \
 %s%s%s%s%s%s%s%s  %s`,
 		hostshell.PosixSingleQuote(stateDir),
+		posixNoDataCowScript(stateDir),
 		hostshell.PosixSingleQuote(containerName(instanceName)),
 		hostshell.PosixSingleQuote(restartPolicy),
 		cpusArg,
@@ -1186,7 +1188,42 @@ func (m *Manager) rebuildContainerImage(h *host.Host, rc config.RunnerConfig) er
 			return err
 		}
 	}
+	// Existing instances keep a root-owned docker-data (the inner dockerd
+	// creates it), which the host user's chattr in the create script cannot
+	// touch. Apply nodatacow to its directory tree from inside the fresh
+	// container (root) so new files stop paying btrfs COW + compression on
+	// every fsync — the hot spot behind minute-long `docker run`s (see
+	// hostshell.PosixNoDataCow). Best-effort: one `docker exec` per instance.
+	for _, name := range rc.InstanceNames() {
+		_, _ = h.Run(applyNoDataCowInContainerScript(name))
+	}
 	return nil
+}
+
+// posixNoDataCowScript marks the instance dir and its existing state
+// subdirs as nodatacow on btrfs (see hostshell.PosixNoDataCow): docker-data
+// is the inner Docker root (containerd bolt DB + overlayfs upper dirs — the
+// fsync hot spot behind slow `docker run`), _work/_temp hold checkouts and
+// scratch. Fresh dirs inherit the flag; the root-owned docker-data of an
+// existing instance is handled after container start by
+// applyNoDataCowInContainerScript.
+func posixNoDataCowScript(instanceDir string) string {
+	var b strings.Builder
+	b.WriteString(hostshell.PosixNoDataCow(instanceDir))
+	for _, sub := range []string{"docker-data", "_work", "_temp"} {
+		b.WriteByte('\n')
+		b.WriteString(hostshell.PosixNoDataCow(instanceDir + "/" + sub))
+	}
+	return b.String()
+}
+
+// applyNoDataCowInContainerScript returns the host-side command that marks
+// the directory tree of /runner-state/docker-data as nodatacow from inside
+// the runner container (root can chattr the inner dockerd's root-owned dirs).
+// Directories only: files keep their COW extents until rewritten, and new
+// files inherit the flag from their directory.
+func applyNoDataCowInContainerScript(instanceName string) string {
+	return containerEscalation(ContainerDockerName(instanceName), `find /runner-state/docker-data -type d -exec chattr +C {} + 2>/dev/null || true`)
 }
 
 // needsSetupContainer reports whether any instance container is missing.

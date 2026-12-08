@@ -168,3 +168,24 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 `
 }
+
+// PosixNoDataCow returns a POSIX shell snippet that marks a directory as
+// nodatacow (`chattr +C`) when it lives on btrfs. Best-effort and silent on
+// every other filesystem, when chattr is missing (BSD/macOS stat has no
+// `-f -c %T`, so the btrfs test fails closed), or when the caller does not own
+// the directory. Everything created inside the directory afterwards inherits
+// the flag; existing files keep their copy-on-write extents until rewritten.
+//
+// Why gh-sr wants this on runner state and cache directories: they are
+// regenerated constantly and fsync-heavy (containerd's bolt DB, overlayfs
+// upper dirs, checkouts, cache uploads), and btrfs COW + compression turns
+// each of those fsyncs into several metadata writes plus a tree-log commit.
+// Under CI load on a single-disk host one fsync'd create measured 4–7 s on a
+// COW directory against 36–354 ms on a nodatacow one — which is what made
+// every `docker run` (dozens of synced metadata writes) take minutes. The
+// data is regenerable, so giving up checksums and compression on it costs
+// nothing but space.
+func PosixNoDataCow(path string) string {
+	q := PosixSingleQuote(path)
+	return fmt.Sprintf(`if command -v chattr >/dev/null 2>&1 && [ -d %[1]s ] && [ "$(stat -f -c %%T %[1]s 2>/dev/null)" = "btrfs" ]; then chattr +C %[1]s >/dev/null 2>&1 || true; fi`, q)
+}

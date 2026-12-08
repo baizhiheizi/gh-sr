@@ -42,7 +42,13 @@ type DiskUsageEntry struct {
 	// They are pure garbage: `disk prune` removes them by default. 0 for
 	// native runners and when the container could not be queried.
 	DanglingVolumes int64
-	Err             error
+	// NoDataCow reports whether the instance dir and its docker-data subdir
+	// carry btrfs nodatacow (chattr +C), which keeps the inner Docker's
+	// synced metadata writes off the COW + compression path. NoDataCowKnown
+	// is false off btrfs (and when lsattr/stat could not tell).
+	NoDataCow      bool
+	NoDataCowKnown bool
+	Err            error
 }
 
 // PruneOptions configures PruneInstance.
@@ -209,6 +215,9 @@ func splitNonEmptyLines(s string) []string {
 type dirSizesResult struct {
 	total, work, temp, dockerData int64
 	dangling                      int64
+	// nocow: 1 = instance dir and docker-data are nodatacow, 0 = btrfs without
+	// the flag, -1 = unknown (not btrfs, or lsattr/stat unavailable).
+	nocow int64
 }
 
 // buildDirSizesBatchPOSIXScript returns the shell script that
@@ -232,7 +241,7 @@ type dirSizesResult struct {
 // defense-in-depth for the remaining characters.
 func buildDirSizesBatchPOSIXScript(instances []string, containers map[string]bool) string {
 	var b strings.Builder
-	b.WriteString("# ghsr-batch-disk-v2\n")
+	b.WriteString("# ghsr-batch-disk-v3\n")
 	b.WriteString("set -e\n")
 	b.WriteString(`base="$HOME/.gh-sr/runners"` + "\n")
 	b.WriteString("for inst in")
@@ -242,16 +251,16 @@ func buildDirSizesBatchPOSIXScript(instances []string, containers map[string]boo
 	}
 	b.WriteString("; do\n")
 	b.WriteString(`  dir="$base/$inst"` + "\n")
-	b.WriteString(`  if [ ! -d "$dir" ]; then printf '%s\t0\t0\t0\t0\t0\n' "$inst"; continue; fi` + "\n")
+	b.WriteString(`  if [ ! -d "$dir" ]; then printf '%s\t0\t0\t0\t0\t0\t-1\n' "$inst"; continue; fi` + "\n")
 	b.WriteString(`  if du --max-depth=0 "$dir" >/dev/null 2>&1; then` + "\n")
 	b.WriteString(`    out=$(du --max-depth=1 -k "$dir" 2>/dev/null || true)` + "\n")
 	b.WriteString("  else\n")
 	b.WriteString(`    out=$(du -d 1 -k "$dir" 2>/dev/null || true)` + "\n")
 	b.WriteString("  fi\n")
-	b.WriteString(`  if [ -z "$out" ]; then printf '%s\t0\t0\t0\t0\t0\n' "$inst"; continue; fi` + "\n")
+	b.WriteString(`  if [ -z "$out" ]; then printf '%s\t0\t0\t0\t0\t0\t-1\n' "$inst"; continue; fi` + "\n")
 	// docker_du is what the host user's du could see of docker-data (0 when
 	// the directory is root-only); docker is the authoritative figure.
-	b.WriteString("  total=0; work=0; temp=0; docker=0; docker_du=0; dangling=0\n")
+	b.WriteString("  total=0; work=0; temp=0; docker=0; docker_du=0; dangling=0; nocow=-1\n")
 	b.WriteString(`  total_name=$(basename "$dir")` + "\n")
 	b.WriteString(`  while read -r size path; do` + "\n")
 	b.WriteString(`    [ -z "$path" ] && continue` + "\n")
@@ -264,7 +273,8 @@ func buildDirSizesBatchPOSIXScript(instances []string, containers map[string]boo
 	b.WriteString(`  done <<< "$out"` + "\n")
 	b.WriteString("  docker=$docker_du\n")
 	b.WriteString(containerMeasureBlock(containers))
-	b.WriteString(`  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$inst" "$total" "$work" "$temp" "$docker" "$dangling"` + "\n")
+	b.WriteString(noDataCowMeasureBlock())
+	b.WriteString(`  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$inst" "$total" "$work" "$temp" "$docker" "$dangling" "$nocow"` + "\n")
 	b.WriteString("done\n")
 	return b.String()
 }
@@ -315,6 +325,30 @@ func containerMeasureBlock(containers map[string]bool) string {
 	return b.String()
 }
 
+// noDataCowMeasureBlock returns the per-instance shell block that reports
+// whether the instance dir and its docker-data subdir are nodatacow on btrfs
+// (the flag gh-sr sets at instance creation and rebuild, see
+// hostshell.PosixNoDataCow). Off btrfs, or without lsattr, the field stays
+// -1 ("unknown") so doctor never warns on hosts where the flag is moot.
+// Directories only: files inherit the flag from their directory, so the
+// docker-data subdir is what decides whether the inner Docker's synced
+// writes (containerd bolt DB, overlayfs upper dirs) still pay COW +
+// compression.
+func noDataCowMeasureBlock() string {
+	return `  nocow=-1
+  if [ "$(stat -f -c %T "$dir" 2>/dev/null)" = "btrfs" ] && command -v lsattr >/dev/null 2>&1; then
+    nocow=1
+    for sub in "" docker-data; do
+      p="$dir"
+      [ -n "$sub" ] && p="$dir/$sub"
+      if [ -d "$p" ]; then
+        case "$(lsattr -d "$p" 2>/dev/null | cut -c1-20)" in *C*) ;; *) nocow=0 ;; esac
+      fi
+    done
+  fi
+`
+}
+
 // dirSizesBatchPOSIX runs one SSH round-trip that returns the per-instance
 // size summary for every requested instance, keyed by instance name. The
 // returned map only contains entries for instances the script emitted a
@@ -335,11 +369,11 @@ func dirSizesBatchPOSIX(h *host.Host, instances []string, containers map[string]
 // parseDirSizesBatch parses the tab-separated output of dirSizesBatchPOSIX
 // into a per-instance map. Each line has the shape
 //
-//	<instance>\t<total>\t<work>\t<temp>\t<docker>\t<dangling>\n
+//	<instance>\t<total>\t<work>\t<temp>\t<docker>\t<dangling>\t<nocow>\n
 //
-// Lines with only the first five fields are accepted with dangling=0 so the
-// Windows script (which has no inner Docker to count) can keep the short
-// shape. Missing instances (instances requested but no line emitted) are
+// Trailing fields are optional: lines with only the first five fields are
+// accepted with dangling=0 / nocow=-1 so older hosts and tests can keep the
+// short shape. Missing instances (instances requested but no line emitted) are
 // returned as an explicit error so the caller can surface a host-side
 // truncation rather than silently dropping data. Stale newlines / blank
 // lines are skipped.
@@ -366,8 +400,8 @@ func parseDirSizesBatch(out string, expected []string) (map[string]dirSizesResul
 		if len(line) > 0 && line[len(line)-1] == '\r' {
 			line = line[:len(line)-1]
 		}
-		// Manual field split (up to 6 fields, tab-separated).
-		const maxFields = 6
+		// Manual field split (up to 7 fields, tab-separated).
+		const maxFields = 7
 		var fields [maxFields]string
 		nf := 0
 		pos := 0
@@ -405,12 +439,21 @@ func parseDirSizesBatch(out string, expected []string) (map[string]dirSizesResul
 			}
 			dangling = v
 		}
+		nocow := int64(-1)
+		if nf > 6 {
+			v, perr := strconv.ParseInt(fields[6], 10, 64)
+			if perr != nil {
+				return nil, fmt.Errorf("batch disk sizes line %q: parsing %q: %w", line, fields[6], perr)
+			}
+			nocow = v
+		}
 		res[fields[0]] = dirSizesResult{
 			total:      vals[0],
 			work:       vals[1],
 			temp:       vals[2],
 			dockerData: vals[3],
 			dangling:   dangling,
+			nocow:      nocow,
 		}
 	}
 	for _, want := range expected {
@@ -431,7 +474,7 @@ func buildDirSizesBatchWindowsScript(instances []string) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("# ghsr-batch-disk-v2\n")
+	b.WriteString("# ghsr-batch-disk-v3\n")
 	b.WriteString(`
 function Ghsr-DirSize([string]$p) {
   if (-not (Test-Path -LiteralPath $p)) { return 0 }
@@ -460,13 +503,13 @@ $base = Join-Path $env:USERPROFILE '.gh-sr\runners'
 		escaped := strings.ReplaceAll(inst, "'", "''")
 		b.WriteString(fmt.Sprintf("$inst = '%s'\n", escaped))
 		b.WriteString(`$d = Join-Path $base $inst` + "\n")
-		b.WriteString("if (-not (Test-Path -LiteralPath $d)) { Write-Output ($inst + \"\t0\t0\t0\t0\t0\"); continue }\n")
+		b.WriteString("if (-not (Test-Path -LiteralPath $d)) { Write-Output ($inst + \"\t0\t0\t0\t0\t0\t-1\"); continue }\n")
 		b.WriteString(`$w = Ghsr-DirSize (Join-Path $d '_work')` + "\n")
 		b.WriteString(`$te = Ghsr-DirSize (Join-Path $d '_temp')` + "\n")
 		b.WriteString(`$dk = Ghsr-DirSize (Join-Path $d 'docker-data')` + "\n")
 		b.WriteString(`$other = Ghsr-OtherDirSize $d` + "\n")
 		b.WriteString(`$t = $w + $te + $dk + $other` + "\n")
-		b.WriteString(`Write-Output ("$inst	$t	$w	$te	$dk	0")` + "\n")
+		b.WriteString(`Write-Output ("$inst	$t	$w	$te	$dk	0	-1")` + "\n")
 	}
 	return b.String()
 }
@@ -578,6 +621,8 @@ func MeasureDiskUsageBatch(h *host.Host, hostName string, instances []string, rc
 		e.TempBytes = s.temp
 		e.DockerDataBytes = s.dockerData
 		e.DanglingVolumes = s.dangling
+		e.NoDataCowKnown = s.nocow >= 0
+		e.NoDataCow = s.nocow == 1
 		other := s.total - s.work - s.temp - s.dockerData
 		if other < 0 {
 			other = 0

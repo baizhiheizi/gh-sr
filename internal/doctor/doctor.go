@@ -1126,5 +1126,8 @@ func checkRunnerDiskUsage(w io.Writer, hostName string, h *host.Host, runners []
 		if entry.Mode != "native" && entry.DanglingVolumes >= runner.DanglingVolumeWarnThreshold() {
 			r.warnf(w, hostName, "disk: instance %s holds %s dangling anonymous volume(s) in its inner Docker (leaked by service containers removed without 'docker rm -v'); run: gh sr disk prune --yes", inst, strconv.FormatInt(entry.DanglingVolumes, 10))
 		}
+		if entry.NoDataCowKnown && !entry.NoDataCow {
+			r.warnf(w, hostName, "disk: instance %s is on btrfs without nodatacow; the inner Docker's synced metadata writes pay COW + compression on every fsync (minute-long `docker run`s under CI load); run: chattr +C %s %s/docker-data (new instances get it automatically; `gh sr rebuild` applies it)", inst, entry.Path, entry.Path)
+		}
 	}
 }

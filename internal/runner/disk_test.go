@@ -79,14 +79,22 @@ func TestParseDirSizesBatch_sixFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res["ci-1"].dangling != 4936 || res["ci-1"].dockerData != 300 {
+	if res["ci-1"].dangling != 4936 || res["ci-1"].dockerData != 300 || res["ci-1"].nocow != -1 {
 		t.Errorf("ci-1: %+v", res["ci-1"])
 	}
 	if _, err := parseDirSizesBatch("ci-1\t1000\t200\t100\t300\tmany\n", []string{"ci-1"}); err == nil {
 		t.Fatal("expected parse error for non-numeric dangling field")
 	}
-	if _, err := parseDirSizesBatch("ci-1\t1000\t200\t100\t300\t1\textra\n", []string{"ci-1"}); err == nil {
-		t.Fatal("expected too-many-fields error for 7-field line")
+	// Seventh field: nodatacow status (1 set / 0 missing / -1 unknown).
+	res, err = parseDirSizesBatch("a\t1\t0\t0\t0\t0\t0\nb\t1\t0\t0\t0\t0\t1\n", []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res["a"].nocow != 0 || res["b"].nocow != 1 {
+		t.Errorf("nocow field: a=%d b=%d", res["a"].nocow, res["b"].nocow)
+	}
+	if _, err := parseDirSizesBatch("ci-1\t1000\t200\t100\t300\t1\t1\textra\n", []string{"ci-1"}); err == nil {
+		t.Fatal("expected too-many-fields error for 8-field line")
 	}
 }
 
@@ -129,7 +137,7 @@ func TestParseDirSizesBatch_tooFewFields(t *testing.T) {
 func TestBuildDirSizesBatchPOSIXScript_structure(t *testing.T) {
 	t.Parallel()
 	s := buildDirSizesBatchPOSIXScript([]string{"ci-1", "ci-2"}, nil)
-	if !strings.Contains(s, "# ghsr-batch-disk-v2") {
+	if !strings.Contains(s, "# ghsr-batch-disk-v3") {
 		t.Errorf("missing batch sentinel: %q", s)
 	}
 	if strings.Contains(s, "docker exec") {
@@ -1083,7 +1091,7 @@ func TestBuildDirSizesBatchPOSIXScript_containerMeasurement(t *testing.T) {
 	for _, want := range []string{
 		`docker exec "$cname"`, `cname="gh-sr-$inst"`, "du -sk /runner-state/docker-data",
 		"docker volume ls -qf dangling=true", `grep -cE "^[0-9a-f]{64}$"`,
-		`printf '%s\t%s\t%s\t%s\t%s\t%s\n'`, "total=$((total - docker_du + docker))",
+		`printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n'`, "total=$((total - docker_du + docker))",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q in script:\n%s", want, s)
@@ -1091,6 +1099,43 @@ func TestBuildDirSizesBatchPOSIXScript_containerMeasurement(t *testing.T) {
 	}
 	if strings.Contains(s, `case "$inst" in`) {
 		t.Fatalf("instance matching must not use a case/glob pattern (a `*` in a safe-set name would over-match):\n%s", s)
+	}
+	// nodatacow probe: btrfs-only, instance dir + docker-data, 7th field.
+	for _, want := range []string{`stat -f -c %T "$dir"`, "command -v lsattr", `lsattr -d "$p"`, "*C*", `"$nocow"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing nodatacow probe %q in script:\n%s", want, s)
+		}
+	}
+}
+
+// TestPosixNoDataCowScript pins the create-time nodatacow application: the
+// instance dir and its docker-data/_work/_temp subdirs each get the btrfs
+// guarded `chattr +C` snippet, and the post-rebuild in-container variant
+// targets the root-owned docker-data tree through docker exec on the
+// `gh-sr-<instance>` container.
+func TestPosixNoDataCowScript(t *testing.T) {
+	t.Parallel()
+	s := posixNoDataCowScript("/home/u/.gh-sr/runners/ci-1")
+	for _, want := range []string{
+		"chattr +C '/home/u/.gh-sr/runners/ci-1'",
+		"chattr +C '/home/u/.gh-sr/runners/ci-1/docker-data'",
+		"chattr +C '/home/u/.gh-sr/runners/ci-1/_work'",
+		"chattr +C '/home/u/.gh-sr/runners/ci-1/_temp'",
+		`[ "$(stat -f -c %T '/home/u/.gh-sr/runners/ci-1' 2>/dev/null)" = "btrfs" ]`,
+		"|| true",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in:\n%s", want, s)
+		}
+	}
+	if strings.Count(s, "chattr +C") != 4 {
+		t.Errorf("expected 4 chattr invocations, got %d", strings.Count(s, "chattr +C"))
+	}
+	in := applyNoDataCowInContainerScript("ci-1")
+	for _, want := range []string{`docker exec "gh-sr-ci-1" sh -c '`, "find /runner-state/docker-data -type d -exec chattr +C {} +"} {
+		if !strings.Contains(in, want) {
+			t.Errorf("in-container script missing %q: %s", want, in)
+		}
 	}
 }
 

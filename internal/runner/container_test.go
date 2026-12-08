@@ -1142,6 +1142,11 @@ func TestAgenticRunnerEntrypointDockerdBootstrapResilience(t *testing.T) {
 		"dockerd-start-failures",
 		"bootstrap-failed",
 		"exec sleep infinity",
+		// dockerd gives containerd a hard-coded 15 s (moby startupTimeout);
+		// when it exits early the poll loop must fail the attempt at once
+		// instead of polling a dead daemon for the rest of the window.
+		`kill -0 "${DOCKERD_PID}"`,
+		"dockerd exited during startup",
 	} {
 		if !strings.Contains(agenticRunnerEntrypoint, want) {
 			t.Fatalf("entrypoint should implement bootstrap resilience: missing %q", want)

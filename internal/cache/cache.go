@@ -176,7 +176,10 @@ func deploy(w io.Writer, h *host.Host, s Settings) error {
 	if err != nil {
 		return err
 	}
-	if _, err := h.Run("mkdir -p " + hostshell.PosixSingleQuote(storage)); err != nil {
+	// nodatacow on btrfs (see hostshell.PosixNoDataCow): every job uploads
+	// cache entries here, so the storage dir is a constant stream of synced
+	// writes; the server creates its `cache/` subdir inside and inherits the flag.
+	if _, err := h.Run("mkdir -p " + hostshell.PosixSingleQuote(storage) + "\n" + hostshell.PosixNoDataCow(storage)); err != nil {
 		return fmt.Errorf("creating cache storage dir: %w", err)
 	}
 
