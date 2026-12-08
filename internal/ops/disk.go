@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/an-lee/gh-sr/internal/cache"
@@ -38,6 +39,9 @@ type DiskPruneOptions struct {
 	DryRun         bool
 	PruneCache     bool
 	IncludeOrphans bool
+	// KeepVolumes disables the default inner-Docker garbage sweep on
+	// container-mode runners (dangling anonymous volumes + untagged images).
+	KeepVolumes bool
 	// Force prunes configured instances when GitHub runner status is unknown.
 	Force bool
 }
@@ -205,6 +209,7 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 		DryRun:         opts.DryRun,
 		PruneCache:     opts.PruneCache,
 		IncludeOrphans: opts.IncludeOrphans,
+		KeepVolumes:    opts.KeepVolumes,
 	}
 
 	results := fanOutHosts(w, cfg, groups, func(w io.Writer, h *host.Host, g hostGroup) ([]runner.PruneResult, error) {
@@ -236,6 +241,15 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 					Host:     g.name,
 					Skipped:  true,
 					Reason:   "GitHub status unknown (use --force)",
+				}
+				// The inner-Docker garbage sweep does not need an idle runner,
+				// so an unknown status must not withhold it: it is exactly the
+				// status-unknown stretches (GitHub hiccup, offline runner) during
+				// which leaked volumes used to accumulate unnoticed.
+				if action, err := mgr.SweepInnerDockerGarbage(h, rc, inst, runnerOpts); err != nil {
+					res.Err = err
+				} else if action != "" {
+					res.Actions = append(res.Actions, action)
 				}
 				out = append(out, res)
 				printPruneResult(w, res, opts.DryRun)
@@ -291,23 +305,24 @@ func printPruneResult(w io.Writer, res runner.PruneResult, dryRun bool) {
 		fmt.Fprintf(w, "%s%s on %s: error: %v\n", prefix, res.Instance, res.Host, res.Err)
 		return
 	}
-	if res.Skipped {
-		fmt.Fprintf(w, "%s%s on %s: skipped (%s)\n", prefix, res.Instance, res.Host, res.Reason)
-		return
-	}
+	// Actions first: a skipped (busy / status-unknown) container runner can
+	// still carry the inner-Docker garbage sweep it was allowed to run.
 	for _, a := range res.Actions {
 		fmt.Fprintf(w, "%s%s on %s: %s\n", prefix, res.Instance, res.Host, a)
+	}
+	if res.Skipped {
+		fmt.Fprintf(w, "%s%s on %s: skipped (%s)\n", prefix, res.Instance, res.Host, res.Reason)
 	}
 }
 
 // PrintDiskUsageTable prints disk usage entries to w.
 func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
-	headers := []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "DOCKER-DATA", "OTHER", "BUSY", "ORPHAN"}
+	headers := []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "DOCKER-DATA", "DANGLING-VOLS", "OTHER", "BUSY", "ORPHAN"}
 	rows := make([][]string, len(entries))
 	var totalBytes int64
 	for i, e := range entries {
 		if e.Err != nil {
-			rows[i] = []string{e.Host, e.Instance, e.Mode, "error", e.Err.Error(), "", "", "", "", ""}
+			rows[i] = []string{e.Host, e.Instance, e.Mode, "error", e.Err.Error(), "", "", "", "", "", ""}
 			continue
 		}
 		totalBytes += e.TotalBytes
@@ -321,6 +336,12 @@ func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
 		if e.Orphan {
 			orphan = "yes"
 		}
+		// Native runners have no inner Docker; only container-mode rows carry
+		// a dangling anonymous volume count.
+		dangling := "-"
+		if e.Mode != "native" {
+			dangling = strconv.FormatInt(e.DanglingVolumes, 10)
+		}
 		rows[i] = []string{
 			e.Host,
 			e.Instance,
@@ -329,6 +350,7 @@ func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
 			runner.FormatBytesHuman(e.WorkBytes),
 			runner.FormatBytesHuman(e.TempBytes),
 			runner.FormatBytesHuman(e.DockerDataBytes),
+			dangling,
 			runner.FormatBytesHuman(e.OtherBytes),
 			busy,
 			orphan,

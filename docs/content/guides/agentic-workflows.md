@@ -235,10 +235,12 @@ The gh-aw runtime tree `/tmp/gh-aw` lives inside the container rootfs and is wip
 When `docker-data` or `_work` grow large (common on busy agentic fleets), use:
 
 ```bash
-gh sr disk usage
-gh sr disk prune --yes              # idle runners only; keeps inner Docker cache (default)
-gh sr disk prune --yes --prune-cache # also reclaim docker-data when disk is critical
+gh sr disk usage                     # DOCKER-DATA is measured inside the container; DANGLING-VOLS = leaked volumes
+gh sr disk prune --yes               # idle runners: _work/_temp; every container runner: leaked volumes + untagged images
+gh sr disk prune --yes --prune-cache # also reclaim the whole inner Docker image cache when disk is critical
 ```
+
+The service containers an agentic workflow starts (`postgres`, `redis`, …) each declare a `VOLUME`, so a job that removes them without `docker rm -v` leaks one anonymous volume per service into the runner's inner Docker — ~1.1 GB for a postgres data dir — and nothing in gh-aw collects them. The default `disk prune` sweeps those (it is safe mid-job: no container references them) and `gh sr disk schedule install` makes it daily; fix the workflow with `docker run --rm` / `docker rm -v` so the leak stops at the source.
 
 `gh sr disk usage` also reports the per-host cache storage directory (`gh-sr-cache`). See [Commands — Disk usage and cleanup](../commands.md#disk-usage-and-cleanup) for scheduling and orphan cleanup.
 

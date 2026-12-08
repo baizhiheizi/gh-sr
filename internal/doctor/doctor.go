@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -1121,6 +1122,9 @@ func checkRunnerDiskUsage(w io.Writer, hostName string, h *host.Host, runners []
 				label = inst + " (orphan)"
 			}
 			r.warnf(w, hostName, "disk: instance %s uses %s under %s; run: gh sr disk prune --yes", label, runner.FormatBytesHuman(entry.TotalBytes), entry.Path)
+		}
+		if entry.Mode != "native" && entry.DanglingVolumes >= runner.DanglingVolumeWarnThreshold() {
+			r.warnf(w, hostName, "disk: instance %s holds %s dangling anonymous volume(s) in its inner Docker (leaked by service containers removed without 'docker rm -v'); run: gh sr disk prune --yes", inst, strconv.FormatInt(entry.DanglingVolumes, 10))
 		}
 	}
 }

@@ -913,9 +913,16 @@ func diskCmd() *cobra.Command {
 		Long: `Inspect and reclaim disk space under ~/.gh-sr/runners on runner hosts.
 
 Per-instance state includes _work (job checkouts), _temp, and docker-data (inner
-Docker image cache for container/agentic runners). Prune clears _work/_temp by
-default and keeps docker-data; use disk prune --prune-cache for deeper reclaim.
-Prune skips busy runners.`,
+Docker image cache for container/agentic runners). Container-mode runners also
+accumulate dangling anonymous volumes inside the inner Docker — one per job that
+runs a VOLUME-declaring service image (postgres, redis, ...) and removes it
+without 'docker rm -v'. 'disk usage' measures docker-data from inside the
+container (the directory is root-only) and shows the dangling volume count.
+
+Prune clears _work/_temp on idle runners and, on container-mode runners, sweeps
+dangling anonymous volumes and untagged images from the inner Docker (also on
+busy runners — nothing references them). Tagged images are kept so the next job
+does not re-pull; use disk prune --prune-cache for that deeper reclaim.`,
 	}
 	usage := diskUsageCmd()
 	cmd.AddCommand(usage, diskPruneCmd(), diskScheduleCmd())
@@ -948,23 +955,28 @@ func diskPruneCmd() *cobra.Command {
 		dryRun         bool
 		yes            bool
 		pruneCache     bool
+		keepVolumes    bool
 		includeOrphans bool
 		force          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "prune [runner-names...]",
-		Short: "Reclaim disk on idle runners (_work and _temp; cache kept by default)",
-		Long: `Clears _work and _temp on idle runners. Inner Docker image cache (docker-data)
-is preserved by default so the next job does not re-pull gh-aw images. Use
---prune-cache for a deeper reclaim that also runs inner docker system prune.
+		Short: "Reclaim disk on idle runners (_work and _temp; tagged images kept by default)",
+		Long: `Clears _work and _temp on idle runners. Container-mode runners additionally get
+an inner-Docker garbage sweep, busy or not: dangling anonymous volumes (leaked by
+service containers removed without 'docker rm -v') and untagged images. Nothing
+references those objects any more, so the sweep never costs a re-pull; named
+volumes and tagged images are kept so the next job does not re-pull gh-aw images.
+Use --prune-cache for a deeper reclaim that also runs inner docker system prune.
 
-Busy runners are always skipped. Orphan directories (not in runners.yml) are
-removed only with --include-orphans.
+Busy runners always skip the _work/_temp clear. Orphan directories (not in
+runners.yml) are removed only with --include-orphans.
 
 Examples:
   gh sr disk prune --dry-run
   gh sr disk prune --yes
   gh sr disk prune --yes --prune-cache
+  gh sr disk prune --yes --keep-volumes
   gh sr disk prune --yes --host my-linux-box`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, mgr, err := runnerCommandContext(cmd)
@@ -975,6 +987,7 @@ Examples:
 				DryRun:         dryRun || !yes,
 				PruneCache:     pruneCache,
 				IncludeOrphans: includeOrphans,
+				KeepVolumes:    keepVolumes,
 				Force:          force,
 			}
 			_, err = ops.PruneDisk(cmd.OutOrStdout(), cfg, mgr, filterHost, filterRepo, args, opts)
@@ -984,6 +997,7 @@ Examples:
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print planned actions without executing (default unless --yes)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "execute prune (required to make changes)")
 	cmd.Flags().BoolVar(&pruneCache, "prune-cache", false, "also prune inner Docker cache (docker-data); default keeps cache for faster next job")
+	cmd.Flags().BoolVar(&keepVolumes, "keep-volumes", false, "skip the inner-Docker garbage sweep (dangling anonymous volumes + untagged images) on container runners")
 	cmd.Flags().BoolVar(&includeOrphans, "include-orphans", false, "remove instance directories not in runners.yml")
 	cmd.Flags().BoolVar(&force, "force", false, "prune when GitHub runner status is unknown")
 	return cmd

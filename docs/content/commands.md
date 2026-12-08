@@ -177,16 +177,17 @@ gh sr hosts --host mac-mini
 
 ## Disk usage and cleanup
 
-Runner workspaces under `~/.gh-sr/runners/<instance>` accumulate job checkouts (`_work`), temp files (`_temp`), and — for container/agentic runners — a persistent inner Docker cache (`docker-data`). Per-job hooks wipe runtime state inside the container but **never** prune the image cache, so disk use can grow large over time. On Linux hosts the `gh sr disk usage` table also includes host-level rows for the optional services and shared caches: `gh-sr-cache` (local Actions cache server storage), one row per configured registry mirror (`gh-sr-registry`, plus `gh-sr-registry-<name>` for each extra `mirrors:` entry — each against its own storage directory), and one `volume` row per `gh-sr-*` Docker volume (the `shared_caches` volumes — npm, `~/.cache`, gradle, pub, mise, android-sdk — plus any older gh-sr volumes). Volume sizes are measured through a throwaway `busybox` container (the data under `/var/lib/docker/volumes` is only readable via the daemon; the busybox pull itself is served by the Docker Hub mirror), so watching these rows grow is the local proxy for how many WAN bytes the shared caches are saving. If that busybox helper cannot be pulled or run, the volume rows report the failure instead of claiming the volumes are empty.
+Runner workspaces under `~/.gh-sr/runners/<instance>` accumulate job checkouts (`_work`), temp files (`_temp`), and — for container/agentic runners — a persistent inner Docker data root (`docker-data`). Per-job hooks wipe runtime state inside the container but **never** prune the inner Docker, so disk use can grow large over time. Two things hide inside `docker-data`: the image cache (layers, build cache) and **dangling anonymous volumes** — one is leaked every time a job runs a `VOLUME`-declaring service image (postgres, redis, …) and removes the container without `docker rm -v`; the inner dockerd never collects them. Because the inner dockerd creates `docker-data` as `root:root 0700`, `gh sr disk usage` measures it from **inside the container** (`docker exec … du`) rather than with the host user's `du`, which would silently skip it, and the `DANGLING-VOLS` column shows the leaked-volume count per container runner. On Linux hosts the table also includes host-level rows for the optional services and shared caches: `gh-sr-cache` (local Actions cache server storage), one row per configured registry mirror (`gh-sr-registry`, plus `gh-sr-registry-<name>` for each extra `mirrors:` entry — each against its own storage directory), and one `volume` row per `gh-sr-*` Docker volume (the `shared_caches` volumes — npm, `~/.cache`, gradle, pub, mise, android-sdk — plus any older gh-sr volumes). Volume sizes are measured through a throwaway `busybox` container (the data under `/var/lib/docker/volumes` is only readable via the daemon; the busybox pull itself is served by the Docker Hub mirror), so watching these rows grow is the local proxy for how many WAN bytes the shared caches are saving. If that busybox helper cannot be pulled or run, the volume rows report the failure instead of claiming the volumes are empty.
 
 ```bash
-gh sr disk usage                    # breakdown per host/instance
+gh sr disk usage                    # breakdown per host/instance (+ DANGLING-VOLS for container runners)
 gh sr disk usage --host my-linux    # filter by host
 gh sr disk prune --dry-run          # preview reclaim (default without --yes)
-gh sr disk prune --yes              # clear _work/_temp on idle runners (keeps docker-data cache)
-gh sr disk prune --yes --prune-cache # also reclaim inner Docker cache (slower next job)
-gh sr disk prune --yes --include-orphans   # also remove dirs not in runners.yml
-gh sr disk prune --yes --force             # also prune runners whose GitHub status is unknown
+gh sr disk prune --yes              # clear _work/_temp on idle runners + sweep leaked volumes/untagged images (busy or not)
+gh sr disk prune --yes --prune-cache # also reclaim inner Docker cache: all unused images (slower next job)
+gh sr disk prune --yes --keep-volumes       # opt out of the inner-Docker garbage sweep
+gh sr disk prune --yes --include-orphans     # also remove dirs not in runners.yml
+gh sr disk prune --yes --force               # also prune runners whose GitHub status is unknown
 gh sr disk schedule install         # daily prune at 03:00 on this machine
 gh sr disk schedule status
 gh sr disk schedule uninstall
@@ -194,10 +195,11 @@ gh sr disk schedule uninstall
 
 **Notes:**
 
-- Busy runners (active job on GitHub) are always skipped. Runners whose GitHub status cannot be determined are also skipped unless `--force` is passed.
-- Default prune keeps inner Docker cache (`docker-data`) so the next agentic job does not re-pull gh-aw images. Use `--prune-cache` when you need maximum disk recovery.
+- The `_work`/`_temp` clear is skipped on busy runners (active job on GitHub) and on runners whose GitHub status cannot be determined unless `--force` is passed. The **inner-Docker garbage sweep** (dangling anonymous volumes + untagged images) is not: nothing references those objects — running or stopped — so it runs on busy and status-unknown container runners too, which is exactly when leaks pile up. Named volumes are never touched.
+- Default prune keeps tagged images in the inner Docker cache (`docker-data`) so the next agentic job does not re-pull gh-aw images. Use `--prune-cache` when you need maximum disk recovery; `--keep-volumes` disables the garbage sweep.
+- The leak is a workflow bug, not a gh-sr one: start service containers with `docker run --rm` or remove them with `docker rm -v` (`docker compose down -v`). The sweep keeps the fleet healthy in the meantime, and `gh sr doctor` warns when a container runner holds ≥ 100 dangling volumes.
 - `gh sr cleanup` removes **offline GitHub registrations** only — it does not free disk. Use `gh sr disk prune` for workspace cleanup.
-- `gh sr doctor` warns when any instance directory exceeds 50 GiB (including orphan dirs).
+- `gh sr doctor` warns when any instance directory exceeds 50 GiB (including orphan dirs; `docker-data` is measured in-container, so this catches leaked volumes).
 - `gh sr disk schedule install` runs on **this machine** (where you run gh), not on runner hosts. Ensure `gh` is on PATH, `gh auth login` is done, and `~/.gh-sr/env` contains any tokens needed for remote hosts. On Linux headless servers, run `loginctl enable-linger $USER` so the systemd user timer runs without an interactive login. SSH keys for remote hosts must be available to the scheduled job's user environment.
 
 ## Cache server
