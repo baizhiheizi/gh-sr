@@ -31,6 +31,8 @@ func newRemoveMockExecutor() *testutil.MockExecutor {
 	return &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
+			case strings.Contains(cmd, "printf %s") && strings.Contains(cmd, "$HOME"):
+				return "/home/test", nil
 			case strings.Contains(cmd, "test -f") && strings.Contains(cmd, "svc.sh"):
 				return "no\n", nil
 			case strings.Contains(cmd, "test -f") && strings.Contains(cmd, ".config/systemd/user"):
@@ -250,6 +252,9 @@ func TestRemove_MgrRemoveError(t *testing.T) {
 	hostErr := errors.New("rm -rf permission denied")
 	exec := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "printf %s") && strings.Contains(cmd, "$HOME") {
+				return "/home/test", nil
+			}
 			if strings.Contains(cmd, "rm -rf") {
 				return "", hostErr
 			}

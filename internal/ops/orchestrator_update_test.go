@@ -22,6 +22,8 @@ import (
 //     given tag (for setupNative's GetLatestRunnerVersion).
 //   - POST /repos/o/r/actions/runners/remove-token → a tokenResponse (for
 //     removeNative's GetRemovalTokenScoped).
+//   - GET  /repos/o/r/actions/runners → an empty runner list (for
+//     Manager.BusyInstances's busy guard; no instance is busy).
 //
 // Anything else returns 404 so accidental API drift in the orchestrator fails
 // the test loudly instead of silently succeeding.
@@ -33,6 +35,8 @@ func newUpdateGitHubHTTPServer(t *testing.T, tag, token string) *httptest.Server
 			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": tag})
 		case strings.HasSuffix(r.URL.Path, "/actions/runners/remove-token") && r.Method == http.MethodPost:
 			_ = json.NewEncoder(w).Encode(map[string]string{"token": token, "expires_at": "2099-01-01T00:00:00Z"})
+		case strings.HasSuffix(r.URL.Path, "/actions/runners") && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": 0, "runners": []any{}})
 		default:
 			http.NotFound(w, r)
 		}
@@ -75,6 +79,8 @@ func newUpdateMockExecutor() *testutil.MockExecutor {
 	return &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
+			case strings.Contains(cmd, "printf %s") && strings.Contains(cmd, "$HOME"):
+				return "/home/test", nil
 			// Remove + Setup + Start share the svc.sh probe.
 			case strings.Contains(cmd, "test -f") && strings.Contains(cmd, "svc.sh"):
 				return "no\n", nil
@@ -247,26 +253,27 @@ func TestUpdate_CallOrderRemoveSetupStart(t *testing.T) {
 	}
 }
 
-// TestUpdate_RemoveErrorIsIgnored pins the contract that the orchestrator
-// deliberately swallows mgr.Remove's error: the line `_ = mgr.Remove(h, rc)`
-// means a partial Remove (e.g. the runner directory could not be cleaned up)
-// does not abort the Update. Setup and Start must still run.
+// TestUpdate_RemoveErrorAbortsUpdate pins the contract from issue #727:
+// a failed Remove (e.g. the runner directory could not be deleted) must
+// abort the update and surface as an error — previously `_ = mgr.Remove`
+// swallowed it, Setup then skipped the still-installed runner, and Update
+// printed "Update complete." over a half-removed install.
 //
-// Note: removeNative itself discards the *config.sh remove* result (it's a
-// best-effort deregister step — see internal/runner/native.go), so failing
-// that command would not actually make mgr.Remove return an error. The one
-// path that does propagate is removeNativeDirectory's `rm -rf`, so that's
-// what this test fails to genuinely exercise the swallow contract.
-func TestUpdate_RemoveErrorIsIgnored(t *testing.T) {
+// Note: removeNative itself treats the *config.sh remove* result as
+// best-effort (it warns instead of failing — see internal/runner/native.go),
+// so the one path that propagates is removeNativeDirectory's `rm -rf`,
+// which is what this test fails.
+func TestUpdate_RemoveErrorAbortsUpdate(t *testing.T) {
 	t.Parallel()
 
 	// rm -rf on the runner directory returns a hard error — this surfaces
-	// from removeNativeDirectory as mgr.Remove's return value. The
-	// orchestrator must swallow it and continue to Setup + Start.
+	// from removeNativeDirectory as mgr.RemoveInstances's return value.
 	removeSentinel := errors.New("simulated rm -rf failure")
 	exec := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
+			case strings.Contains(cmd, "printf %s") && strings.Contains(cmd, "$HOME"):
+				return "/home/test", nil
 			case strings.Contains(cmd, "test -f") && strings.Contains(cmd, "svc.sh"):
 				return "no\n", nil
 			case strings.Contains(cmd, "test -f") && strings.Contains(cmd, ".config/systemd/user"):
@@ -300,23 +307,22 @@ func TestUpdate_RemoveErrorIsIgnored(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	if err := Update(&buf, cfg, mgr, "", "", nil); err != nil {
-		t.Fatalf("Remove's error must be swallowed; got %v", err)
+	err := Update(&buf, cfg, mgr, "", "", nil)
+	if err == nil {
+		t.Fatalf("Remove's error must abort Update; got nil (output:\n%s)", buf.String())
 	}
-	out := buf.String()
-	if !strings.Contains(out, "Update complete.") {
-		t.Errorf("missing 'Update complete.' footer; got:\n%s", out)
+	if !errors.Is(err, removeSentinel) {
+		t.Errorf("error must wrap the rm -rf sentinel; got %v", err)
 	}
-	// Start's nohup must have been issued even though Remove errored.
-	var sawStartNohup bool
+	if strings.Contains(buf.String(), "Update complete.") {
+		t.Errorf("'Update complete.' must NOT appear when Remove errors; got:\n%s", buf.String())
+	}
+	// Start must not run after a failed Remove.
 	for _, c := range exec.Calls {
 		if strings.Contains(c, "nohup ./run.sh") {
-			sawStartNohup = true
+			t.Errorf("Start should not run after Remove errored; calls=%v", exec.Calls)
 			break
 		}
-	}
-	if !sawStartNohup {
-		t.Errorf("Start should still run after Remove errored; calls=%v", exec.Calls)
 	}
 }
 
@@ -413,5 +419,164 @@ func TestUpdate_MultiRunnerSameHost(t *testing.T) {
 	}
 	if removeCount != 2 {
 		t.Errorf("expected 2 config.sh remove calls (one per runner); got %d; calls=%v", removeCount, exec.Calls)
+	}
+}
+
+// TestUpdate_InstanceScopedTouchesOnlyNamedInstance pins issue #727's
+// pool-wide blast radius: `gh sr update x1-linux-3` on a 4-instance pool
+// must stop/deregister/delete/start only x1-linux-3. Previously
+// FilterRunners returned the whole pool and Remove/Setup/Start acted on
+// every sibling, killing their in-flight jobs.
+func TestUpdate_InstanceScopedTouchesOnlyNamedInstance(t *testing.T) {
+	t.Parallel()
+
+	exec := newUpdateMockExecutor()
+	installMockConnectHost(t, map[string]host.Executor{"h1": exec})
+
+	ts := newUpdateGitHubHTTPServer(t, "v2.330.0", "REMOVE_TOKEN")
+	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
+	cfg := cfgWithLocalHost("h1")
+	cfg.Runners = []config.RunnerConfig{
+		{Name: "x1-linux", Host: "h1", Repo: "o/r", Count: 4, Ephemeral: true},
+	}
+
+	var buf bytes.Buffer
+	if err := Update(&buf, cfg, mgr, "", "", []string{"x1-linux-3"}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Setup probed only the named instance (mock reports it installed, so
+	// Setup prints its skip line on Manager.Out — assert on the probe
+	// commands instead: Setup's probe plus Start's internal recheck).
+	probeCount := 0
+	for _, c := range exec.Calls {
+		if strings.Contains(c, "test -d") && strings.Contains(c, "run.sh") {
+			probeCount++
+			if !strings.Contains(c, "runners/x1-linux-3") {
+				t.Errorf("installed-probe must target x1-linux-3 only; got %q", c)
+			}
+		}
+	}
+	if probeCount != 2 {
+		t.Errorf("expected 2 installed-probes (Setup + Start) for x1-linux-3; got %d calls=%v", probeCount, exec.Calls)
+	}
+
+	var removes, rms, nohups int
+	for _, c := range exec.Calls {
+		if strings.Contains(c, "config.sh remove") {
+			removes++
+			if !strings.Contains(c, "runners/x1-linux-3") {
+				t.Errorf("config.sh remove must target x1-linux-3 only; got %q", c)
+			}
+		}
+		if strings.Contains(c, "rm -rf") {
+			rms++
+			if !strings.Contains(c, "/home/test/.gh-sr/runners/x1-linux-3") {
+				t.Errorf("rm -rf must target the absolute x1-linux-3 path; got %q", c)
+			}
+		}
+		if strings.Contains(c, "nohup ./run.sh") {
+			nohups++
+			if !strings.Contains(c, "runners/x1-linux-3") {
+				t.Errorf("start must target x1-linux-3 only; got %q", c)
+			}
+		}
+		// No destructive command may mention a sibling instance.
+		if strings.Contains(c, "config.sh remove") || strings.Contains(c, "rm -rf") || strings.Contains(c, "nohup ./run.sh") {
+			for _, sibling := range []string{"x1-linux-1", "x1-linux-2", "x1-linux-4"} {
+				if strings.Contains(c, sibling) {
+					t.Errorf("destructive command touched sibling %s: %q", sibling, c)
+				}
+			}
+		}
+	}
+	if removes != 1 || rms != 1 || nohups != 1 {
+		t.Errorf("expected exactly 1 remove/rm/start for x1-linux-3; got removes=%d rms=%d nohups=%d calls=%v", removes, rms, nohups, exec.Calls)
+	}
+}
+
+// newBusyUpdateGitHubHTTPServer is newUpdateGitHubHTTPServer plus a runners
+// list reporting the given instances busy (all other instances idle).
+func newBusyUpdateGitHubHTTPServer(t *testing.T, busyNames ...string) *httptest.Server {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/actions/runner/releases/latest" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]string{"tag_name": "v2.330.0"})
+		case strings.HasSuffix(r.URL.Path, "/actions/runners/remove-token") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]string{"token": "REMOVE_TOKEN", "expires_at": "2099-01-01T00:00:00Z"})
+		case strings.HasSuffix(r.URL.Path, "/actions/runners") && r.Method == http.MethodGet:
+			busy := make(map[string]bool, len(busyNames))
+			for _, n := range busyNames {
+				busy[n] = true
+			}
+			runners := []map[string]any{}
+			for name := range busy {
+				runners = append(runners, map[string]any{"id": 1, "name": name, "os": "Linux", "status": "online", "busy": true})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(runners), "runners": runners})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// TestUpdate_BusyNamedInstanceRefused pins the busy guard: updating an
+// instance GitHub reports busy must refuse before any host command runs —
+// tearing it down would kill the in-flight job (issue #727).
+func TestUpdate_BusyNamedInstanceRefused(t *testing.T) {
+	t.Parallel()
+
+	exec := newUpdateMockExecutor()
+	installMockConnectHost(t, map[string]host.Executor{"h1": exec})
+
+	ts := newBusyUpdateGitHubHTTPServer(t, "ci-2")
+	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
+	cfg := cfgWithLocalHost("h1")
+	cfg.Runners = []config.RunnerConfig{
+		{Name: "ci", Host: "h1", Repo: "o/r", Count: 2, Ephemeral: true},
+	}
+
+	var buf bytes.Buffer
+	err := Update(&buf, cfg, mgr, "", "", []string{"ci-2"})
+	if err == nil {
+		t.Fatalf("expected busy refusal; got nil (output:\n%s)", buf.String())
+	}
+	if !strings.Contains(err.Error(), "busy") || !strings.Contains(err.Error(), "ci-2") {
+		t.Errorf("error must name the busy instance; got %v", err)
+	}
+	if strings.Contains(buf.String(), "Update complete.") {
+		t.Errorf("'Update complete.' must NOT appear when refused; got:\n%s", buf.String())
+	}
+	if len(exec.Calls) != 0 {
+		t.Errorf("no host commands must run when the update is refused; calls=%v", exec.Calls)
+	}
+}
+
+// TestUpdate_BusySiblingNotTargetedDoesNotBlock pins that the busy guard
+// only considers the selected instances: a busy sibling that is not being
+// updated does not block updating an idle named instance.
+func TestUpdate_BusySiblingNotTargetedDoesNotBlock(t *testing.T) {
+	t.Parallel()
+
+	exec := newUpdateMockExecutor()
+	installMockConnectHost(t, map[string]host.Executor{"h1": exec})
+
+	ts := newBusyUpdateGitHubHTTPServer(t, "ci-2")
+	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
+	cfg := cfgWithLocalHost("h1")
+	cfg.Runners = []config.RunnerConfig{
+		{Name: "ci", Host: "h1", Repo: "o/r", Count: 2, Ephemeral: true},
+	}
+
+	var buf bytes.Buffer
+	if err := Update(&buf, cfg, mgr, "", "", []string{"ci-1"}); err != nil {
+		t.Fatalf("busy sibling must not block updating ci-1; got %v", err)
+	}
+	for _, c := range exec.Calls {
+		if (strings.Contains(c, "config.sh remove") || strings.Contains(c, "rm -rf")) && strings.Contains(c, "ci-2") {
+			t.Errorf("busy sibling ci-2 must not be touched; got %q", c)
+		}
 	}
 }

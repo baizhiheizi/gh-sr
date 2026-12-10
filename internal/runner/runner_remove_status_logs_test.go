@@ -50,6 +50,9 @@ func TestManagerRemove_dispatchesToRemoveNativeForEachInstance(t *testing.T) {
 	sentinel := errors.New("rm -rf permission denied")
 	mock := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
+			if strings.Contains(cmd, "printf %s") && strings.Contains(cmd, "$HOME") {
+				return "/home/test", nil
+			}
 			// Match the per-instance dispatch by the runner dir, not by the
 			// whole chain (the chained call also includes svc.sh, autostart,
 			// pid-file, deregister, and finally rm -rf).

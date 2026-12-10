@@ -3,6 +3,7 @@ package ops
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/an-lee/gh-sr/internal/config"
 	"github.com/an-lee/gh-sr/internal/fanout"
@@ -297,23 +298,80 @@ func Restart(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, f
 	})
 }
 
+// selectedInstanceNames returns the instances of rc that an update should
+// touch: every instance when no names were given or the pool's base name was
+// given, otherwise only the named instances (issue #727 — naming one
+// instance must not stop/deregister its siblings).
+func selectedInstanceNames(rc config.RunnerConfig, nameArgs []string) []string {
+	if len(nameArgs) == 0 {
+		return rc.InstanceNames()
+	}
+	set := make(map[string]bool, len(nameArgs))
+	for _, a := range nameArgs {
+		set[a] = true
+	}
+	if set[rc.Name] {
+		return rc.InstanceNames()
+	}
+	var out []string
+	for _, n := range rc.InstanceNames() {
+		if set[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // Update removes, sets up, and starts runners again.
 //
 // Runners are grouped by host so that each host requires only one SSH connection.
 // All host groups are updated concurrently, reducing wall-clock time from
 // O(N_hosts × SSH_latency) to O(SSH_latency) for multi-host configurations.
+//
+// Naming instances scopes the update to exactly those instances. Instances
+// GitHub reports as busy are refused up front (before any host is touched):
+// tearing one down kills its in-flight job.
 func Update(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) error {
 	runners, err := resolveAndFilter(w, cfg, filterHost, filterRepo, nameArgs)
 	if err != nil {
 		return err
 	}
+
+	// Instance selection per pool, keyed by host+name (unique per host by
+	// config validation), plus the busy guard. The guard runs before any
+	// host work so a busy pool aborts the whole update with nothing torn
+	// down. A failed busy check warns and proceeds, matching removeNative's
+	// warn-and-continue policy for GitHub failures in destructive paths.
+	selections := make(map[string][]string, len(runners))
+	for _, rc := range runners {
+		names := selectedInstanceNames(rc, nameArgs)
+		if len(names) == 0 {
+			continue
+		}
+		selections[rc.Host+"\x00"+rc.Name] = names
+		busy, berr := mgr.BusyInstances(rc, names)
+		if berr != nil {
+			fmt.Fprintf(w, "Warning: could not check whether %s is busy on GitHub: %v; proceeding\n", rc.Name, berr)
+			continue
+		}
+		if len(busy) > 0 {
+			return fmt.Errorf("refusing to update busy runner instance(s) %s (%s): GitHub reports them running a job; wait for the job to finish", strings.Join(busy, ", "), rc.Name)
+		}
+	}
+
 	if err := runPerHostParallel(w, cfg, runners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
+		names := selections[rc.Host+"\x00"+rc.Name]
+		if len(names) == 0 {
+			return nil
+		}
 		fmt.Fprintf(w, "Updating %s on %s...\n", rc.Name, rc.Host)
-		_ = mgr.Remove(h, rc)
-		if err := mgr.Setup(h, rc); err != nil {
+		if err := mgr.RemoveInstances(h, rc, names); err != nil {
 			return err
 		}
-		return mgr.Start(h, rc)
+		if err := mgr.SetupInstances(h, rc, names); err != nil {
+			return err
+		}
+		return mgr.StartInstances(h, rc, names)
 	}); err != nil {
 		return err
 	}

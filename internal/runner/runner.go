@@ -63,6 +63,61 @@ func (m *Manager) Setup(h *host.Host, rc config.RunnerConfig) error {
 	return m.setupNative(h, rc)
 }
 
+// SetupInstances is Setup restricted to names (nil/empty = every instance).
+// Used by instance-scoped update so naming one instance does not reinstall
+// its siblings (issue #727).
+func (m *Manager) SetupInstances(h *host.Host, rc config.RunnerConfig, names []string) error {
+	return m.setupNativeInstances(h, rc, names)
+}
+
+// filteredInstanceNames returns rc's instance names intersected with wanted,
+// in config order. Nil/empty wanted means every instance; unknown wanted
+// names are ignored (callers derive wanted from rc.InstanceNames()).
+func filteredInstanceNames(rc config.RunnerConfig, wanted []string) []string {
+	all := rc.InstanceNames()
+	if len(wanted) == 0 {
+		return all
+	}
+	set := make(map[string]bool, len(wanted))
+	for _, n := range wanted {
+		set[n] = true
+	}
+	out := make([]string, 0, len(wanted))
+	for _, n := range all {
+		if set[n] {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// BusyInstances returns the subset of names (nil/empty = every instance of
+// rc) that GitHub currently reports as busy (running a job), in config
+// order. Callers performing destructive maintenance (update) refuse to tear
+// down a busy instance — stopping its listener kills the in-flight job.
+func (m *Manager) BusyInstances(rc config.RunnerConfig, names []string) ([]string, error) {
+	if m == nil || m.GitHub == nil {
+		return nil, fmt.Errorf("no GitHub client configured")
+	}
+	runners, err := m.GitHub.ListRunnersScoped(rc.Scope(), rc.ScopeTarget())
+	if err != nil {
+		return nil, err
+	}
+	byName := make(map[string]bool, len(runners))
+	for _, gr := range runners {
+		if gr.Busy {
+			byName[gr.Name] = true
+		}
+	}
+	var busy []string
+	for _, name := range filteredInstanceNames(rc, names) {
+		if byName[name] {
+			busy = append(busy, name)
+		}
+	}
+	return busy, nil
+}
+
 // NeedsSetup checks whether a runner requires setup before it can start:
 // true when any instance is missing its runner directory or .runner config.
 func (m *Manager) NeedsSetup(h *host.Host, rc config.RunnerConfig) bool {
@@ -94,12 +149,17 @@ func (m *Manager) startAutostartWithDarwinFallback(h *host.Host, rc config.Runne
 }
 
 func (m *Manager) Start(h *host.Host, rc config.RunnerConfig) error {
+	return m.StartInstances(h, rc, rc.InstanceNames())
+}
+
+// StartInstances is Start restricted to names (nil/empty = every instance).
+func (m *Manager) StartInstances(h *host.Host, rc config.RunnerConfig, wanted []string) error {
 	// Instances start concurrently (bounded): each start is one probe plus
 	// one service invocation, so serial startup cost grows linearly with
 	// fleet size for no reason. Per-instance logs are collected and printed
 	// in instance order after all finish, keeping output deterministic; the
 	// first error in instance order is returned.
-	names := rc.InstanceNames()
+	names := filteredInstanceNames(rc, wanted)
 	logs := make([]string, len(names))
 	errs := make([]error, len(names))
 	sem := make(chan struct{}, 4)
@@ -224,7 +284,14 @@ func (m *Manager) Stop(h *host.Host, rc config.RunnerConfig) error {
 }
 
 func (m *Manager) Remove(h *host.Host, rc config.RunnerConfig) error {
-	for _, name := range rc.InstanceNames() {
+	return m.RemoveInstances(h, rc, rc.InstanceNames())
+}
+
+// RemoveInstances is Remove restricted to names (nil/empty = every
+// instance). Only the named instances are stopped, deregistered, and
+// deleted; siblings are not touched.
+func (m *Manager) RemoveInstances(h *host.Host, rc config.RunnerConfig, wanted []string) error {
+	for _, name := range filteredInstanceNames(rc, wanted) {
 		if err := m.removeNative(h, rc, name); err != nil {
 			return fmt.Errorf("removing %s: %w", name, err)
 		}
