@@ -68,7 +68,8 @@ func TestNativeStatusBatchScriptShape(t *testing.T) {
 		"kill -0 \"$pid\"", // PID-file fallback
 		"rstate='not installed'",
 		"rstate='service error'",
-		nativeStatusBatchTag + "$n|$rstate|$v",
+		"head -n 1 \"$dir/current-job\"", // current-job marker read
+		nativeStatusBatchTag + "$n|$rstate|$v|$cj",
 		"ci-1|ghsr-runner-ci-1",
 		"ci-2|ghsr-runner-ci-2",
 		"done <<'" + statusBatchRowsDelim + "'",
@@ -114,9 +115,9 @@ func TestNativeStatusBatchScriptRejectsUnsanitizedName(t *testing.T) {
 func TestParseNativeStatusBatch(t *testing.T) {
 	out := strings.Join([]string{
 		"warning: some stray remote output",
-		nativeStatusBatchTag + "1|running|2.320.0",
+		nativeStatusBatchTag + "1|running|2.320.0|owner/repo · CI",
 		nativeStatusBatchTag + "2|stopped|",
-		nativeStatusBatchTag + "3|not installed|-",
+		nativeStatusBatchTag + "3|not installed|-|",
 		"",
 	}, "\n")
 
@@ -124,8 +125,10 @@ func TestParseNativeStatusBatch(t *testing.T) {
 	if !ok {
 		t.Fatal("parse failed on well-formed output")
 	}
+	// Row 2 keeps the legacy two-field shape (no job field) and must
+	// still parse, with an empty job.
 	want := []statusBatchResult{
-		{local: "running", version: "2.320.0"},
+		{local: "running", version: "2.320.0", job: "owner/repo · CI"},
 		{local: "stopped"},
 		{local: "not installed", version: "-"},
 	}
@@ -291,6 +294,24 @@ func TestManagerStatusBatchNativeVersionDash(t *testing.T) {
 	}
 }
 
+// TestManagerStatusBatchNativeCurrentJob pins the current-job plumbing:
+// the third marker field lands on RunnerStatus.CurrentJob unchanged.
+func TestManagerStatusBatchNativeCurrentJob(t *testing.T) {
+	mock := &testutil.MockExecutor{RunFn: func(string) (string, error) {
+		return nativeStatusBatchTag + "1|running|" + statusScenarioVersion + "|owner/repo · CI\n", nil
+	}}
+	h := batchTestHost(mock)
+	mgr := newManager("")
+
+	statuses, err := mgr.Status(h, batchTestRC(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statuses[0].CurrentJob != "owner/repo · CI" {
+		t.Errorf("CurrentJob = %q, want %q", statuses[0].CurrentJob, "owner/repo · CI")
+	}
+}
+
 // TestManagerStatusBatchFallback preserves the pre-batch contract: a batch
 // transport failure falls back to the per-instance probes and still fills
 // every row with the same values.
@@ -435,7 +456,7 @@ type nativeStatusScenario struct {
 	userState  string // systemctl --user answer
 	sysState   string // systemctl answer on the `$SUDO systemctl` path
 	sudoOK     string // "1" → passwordless sudo works
-	want       string // "<local>|<version>" tail
+	want       string // "<local>|<version>|<job>" tail
 	wantSudo   string // assert the sudo shim forwarded this exact command
 	wantNoSudo bool   // assert the sudo shim never forwarded a command
 }
@@ -443,68 +464,76 @@ type nativeStatusScenario struct {
 var nativeStatusScenarios = []nativeStatusScenario{
 	{
 		name: "svc active", svcSh: true, unit: "ghsr-runner-ci-1.service", svcState: "active",
-		files: []string{".runner-version:2.320.0"}, want: "running|2.320.0",
+		files: []string{".runner-version:2.320.0"}, want: "running|2.320.0|",
 	},
 	{
 		name: "svc failed maps to stopped", svcSh: true, unit: "ghsr-runner-ci-1.service", svcState: "failed",
-		files: []string{".runner-version:2.320.0"}, want: "stopped|2.320.0",
+		files: []string{".runner-version:2.320.0"}, want: "stopped|2.320.0|",
 	},
 	{
 		name: "svc inactive maps to stopped", svcSh: true, unit: "ghsr-runner-ci-1.service", svcState: "inactive",
-		files: []string{".runner-version:2.320.0"}, want: "stopped|2.320.0",
+		files: []string{".runner-version:2.320.0"}, want: "stopped|2.320.0|",
 	},
 	{
 		name: "svc.sh without .service falls to pid file", svcSh: true,
-		files: []string{".runner", ".runner_pid:999999999"}, want: "stopped|",
+		files: []string{".runner", ".runner_pid:999999999"}, want: "stopped||",
 	},
 	{
 		name: "user unit failed maps to service error", userUnit: true, userState: "failed",
-		files: []string{".runner-version:2.320.0"}, want: "service error|2.320.0",
+		files: []string{".runner-version:2.320.0"}, want: "service error|2.320.0|",
 	},
 	{
 		name: "user unit activating maps to service error", userUnit: true, userState: "activating",
-		files: []string{".runner-version:2.320.0"}, want: "service error|2.320.0",
+		files: []string{".runner-version:2.320.0"}, want: "service error|2.320.0|",
 	},
 	{
 		name: "user unit inactive falls to live pid", userUnit: true, userState: "inactive",
-		files: []string{".runner", ".runner_pid:self", ".runner-version:2.320.0"}, want: "running|2.320.0",
+		files: []string{".runner", ".runner_pid:self", ".runner-version:2.320.0"}, want: "running|2.320.0|",
 	},
 	{
 		name: "user unit inactive with dead pid", userUnit: true, userState: "inactive",
-		files: []string{".runner", ".runner_pid:999999999"}, want: "stopped|",
+		files: []string{".runner", ".runner_pid:999999999"}, want: "stopped||",
 	},
 	{
 		name: "empty pid file is stopped not unknown", userUnit: true, userState: "inactive",
-		files: []string{".runner", ".runner_pid:", ".runner-version:2.320.0"}, want: "stopped|2.320.0",
+		files: []string{".runner", ".runner_pid:", ".runner-version:2.320.0"}, want: "stopped|2.320.0|",
 	},
 	{
 		name: "no pid file is stopped", userUnit: true, userState: "inactive",
-		files: []string{".runner", ".runner-version:2.320.0"}, want: "stopped|2.320.0",
+		files: []string{".runner", ".runner-version:2.320.0"}, want: "stopped|2.320.0|",
 	},
 	{
-		name: "nothing installed", want: "not installed|",
+		name: "nothing installed", want: "not installed||",
 	},
 	{
 		name: "multiline version collapses", userUnit: true, userState: "inactive",
-		files: []string{".runner", ".runner_pid:999999999", ".runner-version:a\nb"}, want: "stopped|a b",
+		files: []string{".runner", ".runner_pid:999999999", ".runner-version:a\nb"}, want: "stopped|a b|",
+	},
+	{
+		name: "current-job marker rides along", userUnit: true, userState: "active",
+		files: []string{".runner-version:2.320.0", "current-job:owner/repo · CI"}, want: "running|2.320.0|owner/repo · CI",
+	},
+	{
+		name: "current-job marker is sanitized for the marker line", userUnit: true, userState: "active",
+		files: []string{".runner-version:2.320.0", "current-job:owner/repo|nightly  build\ngarbage"}, want: "running|2.320.0|owner/repo nightly build",
 	},
 	{
 		name: "system unit active uses sudo -n", sysUnit: true, sudoOK: "1", sysState: "active",
 		files:      []string{".runner-version:2.320.0"},
-		want:       "running|2.320.0",
+		want:       "running|2.320.0|",
 		wantSudo:   "systemctl is-active ghsr-runner-ci-1.service",
 		wantNoSudo: false,
 	},
 	{
 		name: "system unit failed maps to service error via sudo -n", sysUnit: true, sudoOK: "1", sysState: "failed",
 		files:    []string{".runner-version:2.320.0"},
-		want:     "service error|2.320.0",
+		want:     "service error|2.320.0|",
 		wantSudo: "systemctl is-active ghsr-runner-ci-1.service",
 	},
 	{
 		name: "system unit without elevation falls back to pid file", sysUnit: true, sudoOK: "",
 		files:      []string{".runner", ".runner_pid:999999999"},
-		want:       "stopped|",
+		want:       "stopped||",
 		wantNoSudo: true,
 	},
 }

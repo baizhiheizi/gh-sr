@@ -29,7 +29,7 @@ func TestStatusNativeServiceError(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
-	got, _ := statusNativeAndVersion(h, "ci-1")
+	got, _, _ := statusNativeAndVersionAndJob(h, "ci-1")
 	if got != "service error" {
 		t.Fatalf("got %q, want service error", got)
 	}
@@ -54,7 +54,7 @@ func TestStatusNativeAutostartActive(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
-	got, _ := statusNativeAndVersion(h, "ci-1")
+	got, _, _ := statusNativeAndVersionAndJob(h, "ci-1")
 	if got != "running" {
 		t.Fatalf("got %q, want running", got)
 	}
@@ -82,7 +82,7 @@ func TestStatusNative_LinuxSshRoundTripPins(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
-	if got, _ := statusNativeAndVersion(h, "ci-1"); got != "running" {
+	if got, _, _ := statusNativeAndVersionAndJob(h, "ci-1"); got != "running" {
 		t.Fatalf("got %q want running", got)
 	}
 	if calls != 1 {
@@ -114,7 +114,7 @@ func TestStatusNative_OneShotErrorFallsBack(t *testing.T) {
 	}
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
-	got, _ := statusNativeAndVersion(h, "ci-1")
+	got, _, _ := statusNativeAndVersionAndJob(h, "ci-1")
 	if got != "running" {
 		t.Fatalf("got %q, want running from the fallback path", got)
 	}
@@ -127,7 +127,8 @@ func TestStatusNative_OneShotErrorFallsBack(t *testing.T) {
 // TestStatusNativeAndVersion_LinuxVersionFold pins the version-fold contract:
 // the one-shot answers BOTH local state and runner version in the same SSH
 // round trip (pre-fold the call had to invoke nativeRunnerVersion separately,
-// a second SSH per instance).
+// a second SSH per instance). The current-job marker rides the same marker
+// as a third field, also at no extra round trip.
 func TestStatusNativeAndVersion_LinuxVersionFold(t *testing.T) {
 	t.Parallel()
 	calls := 0
@@ -135,7 +136,7 @@ func TestStatusNativeAndVersion_LinuxVersionFold(t *testing.T) {
 		RunFn: func(cmd string) (string, error) {
 			calls++
 			if strings.Contains(cmd, nativeStatusBatchTag) {
-				return nativeStatusBatchTag + "1|running|1.0.0\n", nil
+				return nativeStatusBatchTag + "1|running|1.0.0|owner/repo · CI\n", nil
 			}
 			return "", nil
 		},
@@ -143,15 +144,60 @@ func TestStatusNativeAndVersion_LinuxVersionFold(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
 
-	local, version := statusNativeAndVersion(h, "ci-1")
+	local, version, job := statusNativeAndVersionAndJob(h, "ci-1")
 	if local != "running" {
 		t.Fatalf("local: got %q want running", local)
 	}
 	if version != "1.0.0" {
 		t.Fatalf("version: got %q want 1.0.0", version)
 	}
+	if job != "owner/repo · CI" {
+		t.Fatalf("job: got %q want %q", job, "owner/repo · CI")
+	}
 	if calls != 1 {
 		t.Fatalf("SSH round-trips: got %d want 1 (version folded into the one-shot)", calls)
+	}
+}
+
+// TestNativeVersionAndJob_fallbackProbe pins the non-Linux / one-shot-error
+// fallback shape: ONE SSH probe returns "<version>\n<sep>\n<job>", and a
+// separator-less response (older probe shape) degrades to version-only.
+func TestNativeVersionAndJob_fallbackProbe(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		out     string
+		version string
+		job     string
+	}{
+		{"version and job", "2.320.0\n" + currentJobSep + "\nowner/repo · CI\n", "2.320.0", "owner/repo · CI"},
+		{"version only, no marker", "2.320.0\n" + currentJobSep + "\n", "2.320.0", ""},
+		{"missing version file", "\n" + currentJobSep + "\nowner/repo · CI\n", "-", "owner/repo · CI"},
+		{"no separator (legacy shape)", "2.320.0\n", "2.320.0", ""},
+		{"job sanitized", "2.320.0\n" + currentJobSep + "\nowner/repo|  nightly\nextra line\n", "2.320.0", "owner/repo nightly"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			mock := &testutil.MockExecutor{
+				RunFn: func(cmd string) (string, error) {
+					calls++
+					if !strings.Contains(cmd, currentJobSep) || !strings.Contains(cmd, "current-job") {
+						t.Errorf("probe does not fold the current-job read: %q", cmd[:min(len(cmd), 80)])
+					}
+					return tc.out, nil
+				},
+			}
+			h := host.NewHost("darwin", config.HostConfig{OS: "darwin"})
+			h.SetConn(mock)
+			version, job := nativeVersionAndJob(h, "ci-1")
+			if version != tc.version || job != tc.job {
+				t.Errorf("got (%q, %q), want (%q, %q)", version, job, tc.version, tc.job)
+			}
+			if calls != 1 {
+				t.Errorf("SSH round-trips: got %d want 1 (version+job folded)", calls)
+			}
+		})
 	}
 }
 
@@ -171,7 +217,7 @@ func TestStatusNativeAndVersion_LinuxVersionMissing(t *testing.T) {
 	h := host.NewHost("linux", config.HostConfig{OS: "linux"})
 	h.SetConn(mock)
 
-	local, version := statusNativeAndVersion(h, "ci-1")
+	local, version, _ := statusNativeAndVersionAndJob(h, "ci-1")
 	if local != "stopped" {
 		t.Fatalf("local: got %q want stopped", local)
 	}
@@ -207,7 +253,7 @@ func TestStatusNative_DarwinSingleProbe(t *testing.T) {
 	}
 	h := host.NewHost("darwin", config.HostConfig{OS: "darwin"})
 	h.SetConn(mock)
-	if got, _ := statusNativeAndVersion(h, "ci-1"); got != "running" {
+	if got, _, _ := statusNativeAndVersionAndJob(h, "ci-1"); got != "running" {
 		t.Fatalf("got %q want running", got)
 	}
 	if calls < 2 {

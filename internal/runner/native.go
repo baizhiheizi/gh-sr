@@ -682,39 +682,41 @@ func (m *Manager) removeNativeDirectory(h *host.Host, instanceName string) error
 	return err
 }
 
-// statusNativeAndVersion returns the local runner state and the
-// .runner-version value for a native (non-container) instance in one shot.
-// On Linux, the combined probe (linuxInstanceProbe) folds the version read
-// into the same SSH round-trip that already reports svc.sh + autostart
-// kind (V marker), so all three responses arrive in one round-trip —
-// strictly N→1 vs the previous "statusNative + nativeRunnerVersion" pair
-// that always paid an extra round-trip for the version (whether the
-// runner was svc.sh-managed, autostart-managed, or direct-started).
-// Same win-class as the svc.sh + autostart fold (PR #361),
-// orphanLinuxPlanProbe (PR #358), the systemd probe consolidation in
-// autostart.Detect (PR #285), and the per-instance container presence
-// one-shot (PR #350). On macOS/Windows the shape is unchanged (separate
-// autostart probe + version probe) — the fold only applies to Linux
-// because that is where the combined probe is in play.
+// statusNativeAndVersionAndJob returns the local runner state, the
+// .runner-version value, and the current-job marker label for a native
+// (non-container) instance. On Linux, the combined probe
+// (linuxInstanceProbe) folds the version and current-job reads into the
+// same SSH round-trip that already reports svc.sh + autostart kind
+// (V marker), so all responses arrive in one round-trip — strictly N→1
+// vs the previous "statusNative + nativeRunnerVersion" pair that always
+// paid an extra round-trip for the version (whether the runner was
+// svc.sh-managed, autostart-managed, or direct-started). Same win-class
+// as the svc.sh + autostart fold (PR #361), orphanLinuxPlanProbe
+// (PR #358), the systemd probe consolidation in autostart.Detect
+// (PR #285), and the per-instance container presence one-shot (PR #350).
+// On macOS/Windows the shape is unchanged (separate autostart probe +
+// version/current-job probe) — the fold only applies to Linux because
+// that is where the combined probe is in play.
 //
 // Returns "-" for the version when the .runner-version file is missing
 // or unreadable, mirroring the prior nativeRunnerVersion contract so the
-// TUI BUILD cell renders the same dash.
-func statusNativeAndVersion(h *host.Host, instanceName string) (string, string) {
+// TUI BUILD cell renders the same dash. The job label is "" when no
+// current-job marker exists.
+func statusNativeAndVersionAndJob(h *host.Host, instanceName string) (string, string, string) {
 	dir := h.RunnerDir(instanceName)
 
 	if h.OS == "linux" {
 		// Primary Linux path: the same shell fragment the Status batch runs,
-		// for one instance in one SSH round trip (local state + version).
-		// previously this was the linuxInstanceProbe marker probe plus the
-		// Go-orchestrated statusNativeState probes — 2–5 round trips that
-		// re-derived the same state machine the batch script already
-		// carried.
-		if local, version, ok := statusNativeOneShot(h, instanceName); ok {
+		// for one instance in one SSH round trip (local state + version +
+		// current job). previously this was the linuxInstanceProbe marker
+		// probe plus the Go-orchestrated statusNativeState probes — 2–5
+		// round trips that re-derived the same state machine the batch
+		// script already carried.
+		if local, version, job, ok := statusNativeOneShot(h, instanceName); ok {
 			if version == "" {
 				version = "-"
 			}
-			return local, version
+			return local, version, job
 		}
 		// One-shot error: fall through to the non-Linux two-probe path so a
 		// transient probe failure does not blank the Status row.
@@ -722,9 +724,11 @@ func statusNativeAndVersion(h *host.Host, instanceName string) (string, string) 
 
 	// Non-Linux / Linux one-shot-error fallback: the
 	// statusNativeOneshotNonLinux shape is unchanged from the previous
-	// statusNative + nativeRunnerVersion pair. Fold does not apply
-	// because the combined probe is Linux-only.
-	return statusNativeOneshotNonLinux(h, instanceName, dir), nativeRunnerVersion(h, instanceName)
+	// statusNative + nativeRunnerVersion pair. The version and
+	// current-job reads share one probe (nativeVersionAndJob), so the
+	// job label costs no extra round trip here either.
+	version, job := nativeVersionAndJob(h, instanceName)
+	return statusNativeOneshotNonLinux(h, instanceName, dir), version, job
 }
 
 // statusNativeOneshotNonLinux preserves the pre-fold statusNative state
@@ -793,12 +797,12 @@ func statusNativeState(h *host.Host, instanceName, dir string, hasSvc bool, kind
 
 // statusNativePIDFile contains the Linux PID-file / Windows Get-Process
 // tail of the statusNative state machine. Extracted so
-// statusNativeAndVersion (Linux path) and the surviving statusNative
+// statusNativeAndVersionAndJob (Linux path) and the surviving statusNative
 // (non-Linux / fallback path) share a single implementation.
 //
 // On Linux (returns "running"|"stopped"|"not installed"|"unknown") the
 // single SSH call below is the second (and last) round-trip in the
-// statusNativeAndVersion path; the first was the combined
+// statusNativeAndVersionAndJob path; the first was the combined
 // linuxInstanceProbe. On Windows it is the only round-trip and returns
 // the same string the previous inline implementation did.
 func statusNativePIDFile(h *host.Host, instanceName, dir string) string {
@@ -832,25 +836,67 @@ func statusNativePIDFile(h *host.Host, instanceName, dir string) string {
 	return strings.TrimSpace(out)
 }
 
-func nativeRunnerVersion(h *host.Host, instanceName string) string {
+// currentJobSep separates the version and current-job reads folded
+// into nativeVersionAndJob's single SSH probe. It must be a line no
+// runner version can contain (versions are single-word) — the first
+// line equal to it splits the two payloads.
+const currentJobSep = "---gh-sr-current-job---"
+
+// sanitizeCurrentJob normalizes a current-job marker label for display:
+// first line only, pipes/CRs blanked, whitespace runs collapsed. The
+// shell probes already apply the same rules; this is the belt against a
+// marker file (or mock) that bypassed them.
+func sanitizeCurrentJob(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.NewReplacer("|", " ", "\r", " ").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// nativeVersionAndJob reads .runner-version and the current-job marker
+// in one SSH round trip (the non-Linux / Linux-fallback companion to
+// the one-shot marker). Returns "-" for a missing version, mirroring
+// the prior nativeRunnerVersion contract, and "" for a missing marker.
+// The POSIX probe emits "<version>\n<sep>\n<job>"; a response without
+// the separator (older remote, partial failure) is treated as a bare
+// version with no job. Windows has no job hooks deployed, so it keeps
+// the version-only probe and always reports "" for the job.
+func nativeVersionAndJob(h *host.Host, instanceName string) (string, string) {
 	dir := h.RunnerDir(instanceName)
 	if h.OS == "windows" {
 		ps := fmt.Sprintf(`if (Test-Path (Join-Path %s '.runner-version')) { Get-Content (Join-Path %s '.runner-version') -EA Stop }`, h.RunnerDirPS(instanceName), h.RunnerDirPS(instanceName))
 		out, err := h.RunShell(ps)
 		if err != nil {
-			return "-"
+			return "-", ""
 		}
 		v := strings.TrimSpace(out)
 		if v == "" {
-			return "-"
+			return "-", ""
 		}
-		return v
+		return v, ""
 	}
-	out, err := h.Run(fmt.Sprintf("cat %s/.runner-version 2>/dev/null", dir))
-	if err != nil || strings.TrimSpace(out) == "" {
-		return "-"
+	// printf (not a bare cat) so the version line exists even when the
+	// file is missing — the separator cut below needs its leading \n.
+	out, err := h.Run(fmt.Sprintf("printf '%%s\\n' \"$(cat %s/.runner-version 2>/dev/null)\"; echo '%s'; head -n 1 %s/current-job 2>/dev/null; true", dir, currentJobSep, dir))
+	if err != nil {
+		return "-", ""
 	}
-	return strings.TrimSpace(out)
+	versionPart, jobPart, found := strings.Cut(out, "\n"+currentJobSep+"\n")
+	if !found {
+		// No separator: the whole response is the version payload
+		// (pre-current-job probe shape). A missing version file leaves
+		// an empty first line, which TrimSpace maps to "-" below.
+		if v := strings.TrimSpace(out); v != "" {
+			return v, ""
+		}
+		return "-", ""
+	}
+	v := strings.TrimSpace(versionPart)
+	if v == "" {
+		v = "-"
+	}
+	return v, sanitizeCurrentJob(jobPart)
 }
 
 func (m *Manager) logsNative(h *host.Host, instanceName string) (string, error) {

@@ -21,6 +21,34 @@ func Test_formatGitHubStatus(t *testing.T) {
 	}
 }
 
+// TestCurrentJobCell pins the JOB-column gate: the hook-recorded label
+// shows only while GitHub reports the runner busy (or its state is
+// unknown), so a stale marker left by a killed runner stays hidden once
+// GitHub positively reports the runner idle.
+func TestCurrentJobCell(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		s    runner.RunnerStatus
+		want string
+	}{
+		{"busy shows label", runner.RunnerStatus{Remote: "online", Busy: true, CurrentJob: "owner/repo · CI"}, "owner/repo · CI"},
+		{"idle hides stale label", runner.RunnerStatus{Remote: "online", Busy: false, CurrentJob: "owner/repo · CI"}, "-"},
+		{"offline hides stale label", runner.RunnerStatus{Remote: "offline", CurrentJob: "owner/repo · CI"}, "-"},
+		{"unknown remote shows label", runner.RunnerStatus{CurrentJob: "owner/repo · CI"}, "owner/repo · CI"},
+		{"no label is dash", runner.RunnerStatus{Remote: "online", Busy: true}, "-"},
+		{"empty status is dash", runner.RunnerStatus{}, "-"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := currentJobCell(tc.s); got != tc.want {
+				t.Errorf("currentJobCell(%+v) = %q, want %q", tc.s, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestColorizeLocalStatus_branches covers every documented status string plus
 // the unknown default (which renders through statusUnknown to keep the cell
 // non-empty — never blank — in the dashboard view).
@@ -213,10 +241,10 @@ func TestPrintStatusTable_emptyInput(t *testing.T) {
 
 // TestRunnerStatusColorize_dispatchesByColumn verifies that
 // runnerStatusColorize only styles the LOCAL/GITHUB columns (5/6 in the
-// 8-column layout) and passes every other column through unchanged.
+// 9-column layout) and passes every other column through unchanged.
 func TestRunnerStatusColorize_dispatchesByColumn(t *testing.T) {
 	t.Parallel()
-	for col := 0; col < 8; col++ {
+	for col := 0; col < 9; col++ {
 		if col == 5 || col == 6 {
 			continue
 		}
@@ -245,7 +273,7 @@ func TestRunnerStatusCells_defaultFillers(t *testing.T) {
 	if len(cells) != len(runnerStatusHeaders) {
 		t.Fatalf("cells length %d != headers length %d", len(cells), len(runnerStatusHeaders))
 	}
-	want := []string{"i1", "h1", "o/r", "native", "-", "running", "online", "self-hosted"}
+	want := []string{"i1", "h1", "o/r", "native", "-", "running", "online", "-", "self-hosted"}
 	for i, w := range want {
 		if cells[i] != w {
 			t.Errorf("cells[%d] = %q, want %q", i, cells[i], w)

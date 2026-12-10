@@ -28,7 +28,7 @@ import (
 //
 // Each loop iteration emits one tagged marker (internal/probe wire format):
 //
-//	@@ns:<i>|<local-state>|<runner-version>   (native Linux)
+//	@@ns:<i>|<local-state>|<runner-version>|<current-job>   (native Linux)
 //
 // so the Go-side parse feeds the same per-instance values the per-instance
 // probes produced. A batch failure (SSH error, malformed or truncated output)
@@ -61,10 +61,12 @@ const statusBatchRowsDelim = "GHSR_STATUS_INSTANCES"
 const statusBatchScriptMaxBytes = 16 * 1024
 
 // statusBatchResult carries the per-instance answers one batch script
-// produced: the local state string plus the installed runner version.
+// produced: the local state string, the installed runner version, and
+// the current-job marker label (see RunnerStatus.CurrentJob).
 type statusBatchResult struct {
 	local   string
 	version string
+	job     string
 }
 
 // statusNativeBatch answers Manager.Status's native Linux probes for every
@@ -202,7 +204,14 @@ func parseStatusBatch(out, tag string, n int, parseTail func(tail string, r *sta
 }
 
 func parseNativeStatusTail(tail string, r *statusBatchResult) {
-	r.local, r.version, _ = strings.Cut(tail, "|")
+	var rest string
+	r.local, rest, _ = strings.Cut(tail, "|")
+	// The job field is last and pipe-free by construction (the probe
+	// body sanitizes the marker file before emitting), but Cut keeps
+	// any stray pipe inside the job label instead of shifting fields.
+	// A two-field tail (pre-current-job probes, test mocks) yields "".
+	r.version, r.job, _ = strings.Cut(rest, "|")
+	r.job = sanitizeCurrentJob(r.job)
 }
 
 // nativeStatusElevationGate is the one-time elevation check both native
@@ -221,10 +230,10 @@ fi
 }
 
 // nativeStatusProbeBody is the single source of truth for the POSIX shell
-// state machine that computes the native Linux status payload `rstate` plus
-// the collapsed runner version `v`:
+// state machine that computes the native Linux status payload `rstate`, the
+// collapsed runner version `v`, and the current-job label `cj`:
 //
-//	"running"|"stopped"|"service error"|"not installed"|"unknown" + "|"+version
+//	"running"|"stopped"|"service error"|"not installed"|"unknown" + "|"+version+"|"+cj
 //
 // Both nativeLocalStatusOneShotScript (one instance, one round trip — the
 // per-instance Status path) and nativeStatusBatchPrefix (many instances, one
@@ -237,13 +246,19 @@ fi
 //
 // The fragment reads `dir` (instance dir, $HOME unexpanded) and `base`
 // (sanitized systemd unit basename) from the surrounding shell and leaves its
-// answer in `rstate` and `v`.
+// answer in `rstate`, `v` and `cj`.
 //
 // Branches:
 //
 //  1. Version: `cat $dir/.runner-version`, whitespace collapsed to single
 //     words (mirroring the space-join the V-marker parser applies to
 //     multi-line versions; runner versions are single-word in practice).
+//     Current job: first line of `$dir/current-job` (written by the
+//     job-started hook, removed by job-completed), with CR/LF/pipe
+//     characters blanked and whitespace collapsed the same way, so the
+//     label can ride the pipe-delimited marker verbatim. Empty when the
+//     marker is absent (idle runner, or a runner whose hooks predate
+//     the marker).
 //  2. svc.sh branch: when $dir/svc.sh and $dir/.service exist, the systemctl
 //     state probe answers verbatim — active → running, any other non-empty
 //     output → stopped, empty → fall through.
@@ -266,13 +281,16 @@ fi
 // The marker only ever carries a mapped state (running/stopped/service
 // error/not installed/unknown — no pipes or newlines), so multi-line raw
 // systemctl output like "inactive\ninactive" cannot split the marker line:
-// it maps to stopped before the emit.
+// it maps to stopped before the emit. The version and current-job fields
+// get the same guarantee from their whitespace-collapse steps above.
 func nativeStatusProbeBody() string {
 	return `upath="$HOME/.config/systemd/user/$base.service"
 spath="/etc/systemd/system/$base.service"
 st=''; src=''
 v=$(cat "$dir/.runner-version" 2>/dev/null || true)
 v=$(printf '%s ' $v); v=${v%% }
+cj=$(head -n 1 "$dir/current-job" 2>/dev/null || true)
+cj=$(printf '%s' "$cj" | tr '\n\r|' '   '); cj=$(printf '%s ' $cj); cj=${cj%% }
 if [ -f "$dir/svc.sh" ] && svc_file="$dir/.service" && [ -f "$svc_file" ]; then
   st=$(systemctl is-active "$(cat "$svc_file")" 2>/dev/null || echo inactive); src=svc
 fi
@@ -316,7 +334,7 @@ func nativeStatusBatchPrefix(h *host.Host) string {
 	b.WriteString("  n=$((n+1))\n")
 	fmt.Fprintf(&b, "  dir=\"%s/$inst\"\n", h.RunnerBaseDir())
 	b.WriteString(nativeStatusProbeBody())
-	probe.NewWriter(&b).Echo(nativeStatusBatchTag, "$n", "$rstate|$v")
+	probe.NewWriter(&b).Echo(nativeStatusBatchTag, "$n", "$rstate|$v|$cj")
 	b.WriteString("done <<'" + statusBatchRowsDelim + "'\n")
 	return b.String()
 }
@@ -360,7 +378,7 @@ func nativeLocalStatusOneShotScript(h *host.Host, instanceName string) (string, 
 	fmt.Fprintf(&b, "dir=\"%s/%s\"\n", h.RunnerBaseDir(), instanceName)
 	fmt.Fprintf(&b, "base=%s\n", hostshell.PosixSingleQuote(base))
 	b.WriteString(nativeStatusProbeBody())
-	probe.NewWriter(&b).Echo(nativeStatusBatchTag, "1", "$rstate|$v")
+	probe.NewWriter(&b).Echo(nativeStatusBatchTag, "1", "$rstate|$v|$cj")
 	script := b.String()
 	nativeOneShotScripts[cacheKey] = script
 	return script, nil
@@ -374,20 +392,20 @@ var (
 // statusNativeOneShot runs the per-instance one-shot probe and decodes its
 // answer with the batch parser. ok=false (sanitization, SSH, or a malformed
 // stream) sends the caller to the Go-orchestrated fallback path.
-func statusNativeOneShot(h *host.Host, instanceName string) (local, version string, ok bool) {
+func statusNativeOneShot(h *host.Host, instanceName string) (local, version, job string, ok bool) {
 	script, err := nativeLocalStatusOneShotScript(h, instanceName)
 	if err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	out, err := h.Run(script)
 	if err != nil {
-		return "", "", false
+		return "", "", "", false
 	}
 	results, ok := parseStatusBatch(out, nativeStatusBatchTag, 1, parseNativeStatusTail)
 	if !ok {
-		return "", "", false
+		return "", "", "", false
 	}
-	return results[0].local, results[0].version, true
+	return results[0].local, results[0].version, results[0].job, true
 }
 
 // buildNativeStatusBatchScript renders one bounded chunk of the native batch

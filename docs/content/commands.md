@@ -39,7 +39,7 @@ gh sr remove [names...]    # Remove runners from hosts + GitHub + config (no re-
 
 Use `gh sr add host <name> <addr>` and `gh sr add runner <name>` to append hosts and runners to your resolved `runners.yml` from the CLI; see [Add host / runner](#add-host--runner) below for flags and examples.
 
-The dashboard includes live status, per-runner actions (setup, up, down, restart, update, logs), global actions (doctor, cleanup, show/validate/edit config and env), and host/repo filters. Press `h` to open the host metrics panel (CPU, memory, disk, load, uptime) or `?` for the full key map.
+The dashboard includes live status, per-runner actions (setup, up, down, restart, update, logs), global actions (doctor, cleanup, show/validate/edit config and env), and host/repo filters. Press `h` to open the host metrics panel (CPU, memory, disk, load, uptime) or `?` for the full key map. When a runner is busy, the `JOB` column shows which repo's workflow it is executing (`<owner>/<repo> · <workflow>`, recorded on the host by the job-started hook and removed when the job completes; only shown while GitHub reports the runner busy). Existing runners pick the marker up after `gh sr update <name>`; Windows runners (no deployed hooks yet) show `-`.
 
 **Backward compatibility:** older releases treated `gh sr config` as “print configuration”. That is now `gh sr config show`; plain `gh sr config` lists subcommands. Older scripts that expected bare `gh sr` to print usage should use `gh sr --help` instead.
 

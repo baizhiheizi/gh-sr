@@ -72,14 +72,18 @@ type statusColumn struct {
 //
 // Responsive policy: columns first truncate (with an ellipsis) down to
 // their per-column floor, then drop in two tiers — LABELS first (widest,
-// least operational), then VERSION — and, only once those tiers
-// are exhausted and the table still does not fit, the dropLast tier sheds
-// REPO, MODE, HOST and INSTANCE, leaving LOCAL and GITHUB (the two state
-// signals) standing last. Floors sit at the "still readable" threshold
-// rather than the bare minimum, so an 80-column terminal keeps every readable column instead of crushed ones. MODE/LOCAL/GITHUB are
-// never truncated (pinned) because truncating a status cell would also
-// strip its color — the colorizers match on exact cell text — but they can
-// still be dropped, which keeps the color intact.
+// least operational), then VERSION and JOB (JOB ties VERSION at drop 2
+// and loses the tie to the lower index, so VERSION sheds first) — and,
+// only once those tiers are exhausted and the table still does not fit,
+// the dropLast tier sheds REPO, MODE, HOST and INSTANCE, leaving LOCAL
+// and GITHUB (the two state signals) standing last. Floors sit at the
+// "still readable" threshold rather than the bare minimum, so an
+// 80-column terminal keeps every readable column instead of crushed
+// ones. MODE/LOCAL/GITHUB are never truncated (pinned) because
+// truncating a status cell would also strip its color — the colorizers
+// match on exact cell text — but they can still be dropped, which keeps
+// the color intact. JOB is flex/truncatable: its label has no color to
+// lose, and a truncated "owner/repo…" still answers which repo is busy.
 var runnerStatusColumns = []statusColumn{
 	{header: "INSTANCE", cell: func(s runner.RunnerStatus) string { return s.Instance }, columnSpec: columnSpec{flex: true, min: 6, dropLast: 2}},
 	{header: "HOST", cell: func(s runner.RunnerStatus) string { return s.Host }, columnSpec: columnSpec{flex: true, min: 6, dropLast: 3}},
@@ -88,6 +92,7 @@ var runnerStatusColumns = []statusColumn{
 	{header: "VERSION", cell: versionCell, columnSpec: columnSpec{drop: 2}},
 	{header: "LOCAL", cell: func(s runner.RunnerStatus) string { return s.Local }, color: colorizeLocalStatus},
 	{header: "GITHUB", cell: func(s runner.RunnerStatus) string { return formatGitHubStatus(s) }, color: colorizeGitHubStatus, columnSpec: columnSpec{dropLast: 1}},
+	{header: "JOB", cell: currentJobCell, columnSpec: columnSpec{flex: true, min: 12, drop: 2}},
 	{header: "LABELS", cell: func(s runner.RunnerStatus) string { return s.Labels }, columnSpec: columnSpec{flex: true, min: 8, drop: 3}},
 }
 

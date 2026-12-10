@@ -31,7 +31,9 @@ The dashboard adapts to the terminal width: on wide terminals it also shows
 the `IMAGE`, `BUILD`, and `LABELS` columns; as the terminal narrows, long
 columns truncate with an `…` and the least essential ones drop out (labels
 first), while the status columns stay intact. Hint lines, help text, and the
-log/doctor/config views wrap and re-wrap on resize.
+log/doctor/config views wrap and re-wrap on resize. A busy runner's `JOB`
+column shows which repo's workflow it is executing
+(`<owner>/<repo> · <workflow>`).
 
 ## Documentation
 

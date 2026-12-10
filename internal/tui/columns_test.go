@@ -14,14 +14,16 @@ import (
 func planFixture() []runner.RunnerStatus {
 	return []runner.RunnerStatus{
 		{
-			Instance: "runner-1",
-			Host:     "host1.example",
-			Repo:     "org/backend",
-			Mode:     "native",
-			Version:  "2.320.0",
-			Local:    "running",
-			Remote:   "online",
-			Labels:   "self-hosted,linux,x64",
+			Instance:   "runner-1",
+			Host:       "host1.example",
+			Repo:       "org/backend",
+			Mode:       "native",
+			Version:    "2.320.0",
+			Local:      "running",
+			Remote:     "online",
+			Busy:       true,
+			CurrentJob: "org/backend · CI",
+			Labels:     "self-hosted,linux,x64",
 		},
 		{
 			Instance: "r2",
@@ -72,7 +74,7 @@ func TestPlanColumns_wideKeepsEverything(t *testing.T) {
 
 // TestPlanColumns_mediumTruncatesBeforeDropping pins the
 // truncate-before-drop policy: at a width where truncation can absorb the
-// deficit (total natural 97 incl. padding; avail 90), every column is kept
+// deficit (total natural 114 incl. padding; avail 90), every column is kept
 // and the flex columns absorb it — the pinned status/version columns keep
 // natural width.
 func TestPlanColumns_mediumTruncatesBeforeDropping(t *testing.T) {
@@ -97,15 +99,16 @@ func TestPlanColumns_mediumTruncatesBeforeDropping(t *testing.T) {
 }
 
 // TestPlanColumns_narrowDropsWidestFirst verifies a 60-column terminal
-// sheds the wide optional columns (LABELS first) while keeping the
-// operational core — INSTANCE/HOST/REPO/MODE/VERSION/LOCAL/GITHUB —
-// truncated to readable floors.
+// sheds the wide optional columns (LABELS first, then VERSION and JOB)
+// while keeping the operational core — INSTANCE/HOST/REPO/MODE/LOCAL/
+// GITHUB — truncated to readable floors. With the busy fixture row the
+// JOB floor alone (12) no longer fits beside VERSION at 60, so both shed.
 func TestPlanColumns_narrowDropsWidestFirst(t *testing.T) {
 	t.Parallel()
 	statuses := planFixture()
 	natural := naturalWidths(statuses)
 	kept, widths := planColumns(runnerStatusSpecs, natural, 60)
-	want := []string{"INSTANCE", "HOST", "REPO", "MODE", "VERSION", "LOCAL", "GITHUB"}
+	want := []string{"INSTANCE", "HOST", "REPO", "MODE", "LOCAL", "GITHUB"}
 	if got := keptHeaders(kept); !reflect.DeepEqual(got, want) {
 		t.Errorf("avail 60 kept %v, want %v", got, want)
 	}
@@ -150,10 +153,10 @@ func TestPlanColumns_narrowTruncatesFlexCells(t *testing.T) {
 // width rather than being truncated against an unknown terminal.
 func TestPlanColumns_degenerateAvailKeepsColumns(t *testing.T) {
 	t.Parallel()
-	natural := []int{8, 13, 11, 6, 7, 7, 6, 23}
+	natural := []int{8, 13, 11, 6, 7, 7, 6, 17, 23}
 	kept, widths := planColumns(runnerStatusSpecs, natural, 0)
-	if len(kept) != 8 {
-		t.Fatalf("avail 0 kept %d columns, want all 8", len(kept))
+	if len(kept) != 9 {
+		t.Fatalf("avail 0 kept %d columns, want all 9", len(kept))
 	}
 	if !reflect.DeepEqual(widths, natural) {
 		t.Errorf("avail 0 widths = %v, want natural %v", widths, natural)
@@ -230,15 +233,15 @@ func TestPlanColumns_keptIsStrictlyAscending(t *testing.T) {
 }
 
 // TestRunnerStatusAccessorsDerivedFromColumns pins the CLI contract from
-// openspec/specs/tui-table-rendering: eight cells in fixed order, an empty
+// openspec/specs/tui-table-rendering: nine cells in fixed order, an empty
 // version as "-", GitHub status via formatGitHubStatus, and headers
 // matching the column table — all now derived from runnerStatusColumns.
 func TestRunnerStatusAccessorsDerivedFromColumns(t *testing.T) {
 	t.Parallel()
-	if len(runnerStatusHeaders) != 8 || len(runnerStatusColumns) != 8 {
-		t.Fatalf("runner status table must have 8 columns, got headers=%d columns=%d", len(runnerStatusHeaders), len(runnerStatusColumns))
+	if len(runnerStatusHeaders) != 9 || len(runnerStatusColumns) != 9 {
+		t.Fatalf("runner status table must have 9 columns, got headers=%d columns=%d", len(runnerStatusHeaders), len(runnerStatusColumns))
 	}
-	wantHeaders := []string{"INSTANCE", "HOST", "REPO", "MODE", "VERSION", "LOCAL", "GITHUB", "LABELS"}
+	wantHeaders := []string{"INSTANCE", "HOST", "REPO", "MODE", "VERSION", "LOCAL", "GITHUB", "JOB", "LABELS"}
 	if !reflect.DeepEqual(runnerStatusHeaders, wantHeaders) {
 		t.Errorf("runnerStatusHeaders = %v, want %v", runnerStatusHeaders, wantHeaders)
 	}
@@ -248,15 +251,18 @@ func TestRunnerStatusAccessorsDerivedFromColumns(t *testing.T) {
 		Local: "running", Remote: "online", Labels: "l1,l2",
 	}
 	cells := runnerStatusCells(s)
-	want := []string{"i", "h", "r", "m", "-", "running", "online", "l1,l2"}
+	want := []string{"i", "h", "r", "m", "-", "running", "online", "-", "l1,l2"}
 	if !reflect.DeepEqual(cells, want) {
 		t.Errorf("runnerStatusCells = %v, want %v", cells, want)
 	}
 
 	// Colorize maps by derived column: LOCAL (5) and GITHUB (6) colorize,
-	// INSTANCE (0) passes through.
+	// INSTANCE (0) and JOB (7) pass through.
 	if runnerStatusColorize(0, "x") != "x" {
 		t.Errorf("INSTANCE column must pass through uncolored")
+	}
+	if runnerStatusColorize(7, "owner/repo · CI") != "owner/repo · CI" {
+		t.Errorf("JOB column must pass through uncolored")
 	}
 	if !strings.Contains(runnerStatusColorize(5, "running"), "running") {
 		t.Errorf("LOCAL column colorize must keep the cell text")

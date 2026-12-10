@@ -48,6 +48,15 @@ type RunnerStatus struct {
 	Local   string // "running", "stopped", "not installed", "service error", "restarting", "failed"
 	Remote  string // from GitHub API: "online", "offline", ""
 	Busy    bool
+	// CurrentJob is the display label "<owner>/<repo> · <workflow>" of
+	// the job this instance is executing, read from the current-job
+	// marker the job-started hook records on the host (removed by the
+	// job-completed hook). Empty when no marker exists (idle runner,
+	// runner predating the marker, Windows). The marker can go stale
+	// if the runner is killed mid-job, so display code must only show
+	// it while GitHub reports Busy (or the GitHub state is unknown);
+	// see currentJobCell in internal/tui.
+	CurrentJob string
 }
 
 func (m *Manager) Setup(h *host.Host, rc config.RunnerConfig) error {
@@ -264,13 +273,14 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 			var s RunnerStatus
 			s, lblBuf = statusRow(i, name, host, repo, mode, baseLabels, labelsIdentical, core, rc.Count, lblBuf)
 			s.Local = batch[i].local
-			// Version "-" mirrors statusNativeAndVersion's missing
+			// Version "-" mirrors statusNativeAndVersionAndJob's missing
 			// .runner-version contract so the version cell renders the
 			// same dash.
 			if batch[i].version == "" {
 				batch[i].version = "-"
 			}
 			s.Version = batch[i].version
+			s.CurrentJob = batch[i].job
 			statuses = append(statuses, s)
 		}
 		return statuses, nil
@@ -281,11 +291,12 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 		s, lblBuf = statusRow(i, name, host, repo, mode, baseLabels, labelsIdentical, core, rc.Count, lblBuf)
 
 		{
-			// statusNativeAndVersion folds the .runner-version read into
-			// the same Linux combined probe (V marker), so the per-tick
-			// native path saves one SSH round-trip per instance vs the
-			// previous separate statusNative + nativeRunnerVersion pair.
-			s.Local, s.Version = statusNativeAndVersion(h, name)
+			// statusNativeAndVersionAndJob folds the .runner-version
+			// read (and the current-job marker read) into the same Linux
+			// combined probe (V marker), so the per-tick native path
+			// saves one SSH round-trip per instance vs the previous
+			// separate statusNative + nativeRunnerVersion pair.
+			s.Local, s.Version, s.CurrentJob = statusNativeAndVersionAndJob(h, name)
 		}
 		statuses = append(statuses, s)
 	}

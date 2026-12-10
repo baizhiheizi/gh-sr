@@ -111,6 +111,24 @@ func formatGitHubStatus(s runner.RunnerStatus) string {
 	return s.Remote
 }
 
+// currentJobCell renders the JOB column: the "<owner>/<repo> · <workflow>"
+// label the job-started hook recorded on the host. The marker can go
+// stale when a runner is killed mid-job (the job-completed hook never
+// runs to remove it), so it is only shown while GitHub reports the
+// runner busy — or while the GitHub state is unknown (Remote == "",
+// e.g. the API scope fetch failed), where the local marker is the only
+// signal. An idle runner GitHub positively reports (online/offline,
+// not busy) hides any stale marker.
+func currentJobCell(s runner.RunnerStatus) string {
+	if s.CurrentJob == "" {
+		return "-"
+	}
+	if s.Busy || s.Remote == "" {
+		return s.CurrentJob
+	}
+	return "-"
+}
+
 func colorizeLocalStatus(status string) string {
 	switch status {
 	case "running":
