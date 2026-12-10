@@ -858,10 +858,17 @@ func sanitizeCurrentJob(s string) string {
 // in one SSH round trip (the non-Linux / Linux-fallback companion to
 // the one-shot marker). Returns "-" for a missing version, mirroring
 // the prior nativeRunnerVersion contract, and "" for a missing marker.
-// The POSIX probe emits "<version>\n<sep>\n<job>"; a response without
-// the separator (older remote, partial failure) is treated as a bare
-// version with no job. Windows has no job hooks deployed, so it keeps
-// the version-only probe and always reports "" for the job.
+// The POSIX probe emits "<version>", "<sep>", "<job>" lines; a response
+// without the separator (older remote, partial failure) is treated as a
+// bare version with no job. Windows has no job hooks deployed, so it
+// keeps the version-only probe and always reports "" for the job.
+//
+// The parse is line-based, NOT a Cut on "\n<sep>\n": the host executor
+// returns TrimSpace'd stdout (host.runWithCapture), so an empty version
+// line (missing file) or empty job line (no marker) loses its newline
+// at the edges — the trimmed output can start or end with the separator
+// itself. Splitting into lines and matching the separator line exactly
+// makes every trimmed/untrimmed shape decode the same way.
 func nativeVersionAndJob(h *host.Host, instanceName string) (string, string) {
 	dir := h.RunnerDir(instanceName)
 	if h.OS == "windows" {
@@ -876,27 +883,27 @@ func nativeVersionAndJob(h *host.Host, instanceName string) (string, string) {
 		}
 		return v, ""
 	}
-	// printf (not a bare cat) so the version line exists even when the
-	// file is missing — the separator cut below needs its leading \n.
 	out, err := h.Run(fmt.Sprintf("printf '%%s\\n' \"$(cat %s/.runner-version 2>/dev/null)\"; echo '%s'; head -n 1 %s/current-job 2>/dev/null; true", dir, currentJobSep, dir))
 	if err != nil {
 		return "-", ""
 	}
-	versionPart, jobPart, found := strings.Cut(out, "\n"+currentJobSep+"\n")
-	if !found {
-		// No separator: the whole response is the version payload
-		// (pre-current-job probe shape). A missing version file leaves
-		// an empty first line, which TrimSpace maps to "-" below.
-		if v := strings.TrimSpace(out); v != "" {
-			return v, ""
+	lines := strings.Split(out, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) != currentJobSep {
+			continue
 		}
-		return "-", ""
+		v := strings.TrimSpace(strings.Join(lines[:i], "\n"))
+		if v == "" {
+			v = "-"
+		}
+		return v, sanitizeCurrentJob(strings.Join(lines[i+1:], "\n"))
 	}
-	v := strings.TrimSpace(versionPart)
-	if v == "" {
-		v = "-"
+	// No separator: the whole response is the version payload
+	// (pre-current-job probe shape).
+	if v := strings.TrimSpace(out); v != "" {
+		return v, ""
 	}
-	return v, sanitizeCurrentJob(jobPart)
+	return "-", ""
 }
 
 func (m *Manager) logsNative(h *host.Host, instanceName string) (string, error) {

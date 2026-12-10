@@ -173,6 +173,14 @@ func TestNativeVersionAndJob_fallbackProbe(t *testing.T) {
 		{"version and job", "2.320.0\n" + currentJobSep + "\nowner/repo · CI\n", "2.320.0", "owner/repo · CI"},
 		{"version only, no marker", "2.320.0\n" + currentJobSep + "\n", "2.320.0", ""},
 		{"missing version file", "\n" + currentJobSep + "\nowner/repo · CI\n", "-", "owner/repo · CI"},
+		// The host executor returns TrimSpace'd stdout, so empty edge
+		// lines vanish: these are the shapes a real probe produces when
+		// the version file and/or the marker is missing (the separator
+		// ends up first/last/only). Reproduced live on a darwin host
+		// whose instance had no .runner-version.
+		{"trimmed: version only", "2.320.0\n" + currentJobSep, "2.320.0", ""},
+		{"trimmed: job only", currentJobSep + "\nowner/repo · CI", "-", "owner/repo · CI"},
+		{"trimmed: neither", currentJobSep, "-", ""},
 		{"no separator (legacy shape)", "2.320.0\n", "2.320.0", ""},
 		{"job sanitized", "2.320.0\n" + currentJobSep + "\nowner/repo|  nightly\nextra line\n", "2.320.0", "owner/repo nightly"},
 	} {
