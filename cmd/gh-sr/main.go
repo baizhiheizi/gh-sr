@@ -820,8 +820,10 @@ func updateCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "update [runner-names...]",
 		Short: "Update runner binary on hosts (remove + setup + start)",
-		Long:  "Removes each runner, runs setup again, then starts it. Re-runs the same remote install paths as gh sr setup." + linuxSetupPrivilegesHelp,
-		RunE:  runRunnerCmd(ops.Update),
+		Long: `Removes each runner, runs setup again, then starts it. Re-runs the same remote install paths as gh sr setup.
+
+When instance names are given (e.g. "gh sr update x1-linux-3"), only those instances are touched — sibling instances in the same pool are not stopped, deregistered, or restarted. Naming the pool name updates every instance in the pool. An instance GitHub reports as busy (running a job) is refused.` + linuxSetupPrivilegesHelp,
+		RunE: runRunnerCmd(ops.Update),
 	}
 }
 

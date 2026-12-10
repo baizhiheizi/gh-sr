@@ -265,7 +265,51 @@ func windowsDeleteRunnerConfig(h *host.Host, instanceName string) string {
 	)
 }
 
+// posixHomeDir resolves the remote user's home directory on a POSIX host.
+// Callers that PosixSingleQuote a path must use this absolute prefix, never
+// h.RunnerDir's literal "$HOME/..." form: single-quoting that freezes $HOME
+// as a literal directory name and silently no-ops (issue #727).
+func posixHomeDir(h *host.Host) (string, error) {
+	out, err := h.Run(`printf %s "$HOME"`)
+	if err != nil {
+		return "", err
+	}
+	home := strings.TrimSpace(out)
+	if home == "" {
+		return "", fmt.Errorf("empty $HOME")
+	}
+	return home, nil
+}
+
+// posixAbsRunnerDir returns the absolute runner directory for instanceName
+// on a POSIX host, for use in PosixSingleQuoted commands (rm -rf, test -e,
+// remote file writes). instanceName must be a single path segment: a name
+// containing a separator would escape the runners directory.
+func posixAbsRunnerDir(h *host.Host, instanceName string) (string, error) {
+	if instanceName == "" || strings.ContainsAny(instanceName, "/\\\x00") {
+		return "", fmt.Errorf("invalid instance name %q", instanceName)
+	}
+	home, err := posixHomeDir(h)
+	if err != nil {
+		return "", err
+	}
+	// Derive from RunnerDir rather than duplicating its layout, so a base-dir
+	// change cannot drift the absolute path away from the $HOME form.
+	rel, ok := strings.CutPrefix(h.RunnerDir(instanceName), "$HOME")
+	if !ok {
+		return "", fmt.Errorf("runner directory for %s is not under $HOME", instanceName)
+	}
+	return home + rel, nil
+}
+
 func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
+	return m.setupNativeInstances(h, rc, rc.InstanceNames())
+}
+
+// setupNativeInstances is setupNative restricted to names (nil/empty = every
+// instance). Instance indexes are preserved from the full InstanceNames list
+// so per-instance labels stay correct for a subset.
+func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, names []string) error {
 	version, err := m.GitHub.GetLatestRunnerVersion()
 	if err != nil {
 		return err
@@ -300,7 +344,14 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 		return homeDir + "/.gh-sr/runners/" + name
 	}
 
+	selected := make(map[string]bool, len(names))
+	for _, n := range names {
+		selected[n] = true
+	}
 	for i, name := range rc.InstanceNames() {
+		if len(names) > 0 && !selected[name] {
+			continue
+		}
 		dir := h.RunnerDir(name)
 		absDir := absRunnerDir(name)
 
@@ -516,7 +567,7 @@ func (m *Manager) startNativeOnce(h *host.Host, rc config.RunnerConfig, instance
 	}
 	if !ok {
 		fmt.Fprintf(m.out(), "  %s: not installed, running setup (this takes a few minutes)...\n", instanceName)
-		if setupErr := m.setupNative(h, rc); setupErr != nil {
+		if setupErr := m.setupNativeInstances(h, rc, []string{instanceName}); setupErr != nil {
 			return fmt.Errorf("auto-setup for %s: %w", instanceName, setupErr)
 		}
 	}
@@ -571,7 +622,7 @@ func (m *Manager) handleStaleRegistration(h *host.Host, rc config.RunnerConfig, 
 		h.Run(fmt.Sprintf("rm -f %s/.runner %s/.credentials %s/.credentials_rsaparams", dir, dir, dir))
 	}
 
-	if err := m.setupNative(h, rc); err != nil {
+	if err := m.setupNativeInstances(h, rc, []string{instanceName}); err != nil {
 		return fmt.Errorf("re-configuring after stale registration: %w", err)
 	}
 
@@ -629,18 +680,27 @@ func (m *Manager) removeNative(h *host.Host, rc config.RunnerConfig, instanceNam
 	if err != nil {
 		fmt.Fprintf(m.out(), "  %s: warning: could not get removal token: %v\n", instanceName, err)
 	} else {
+		// Deregistration is best-effort (the runner directory is removed
+		// either way), but only claim it happened when config.sh remove
+		// actually succeeded — unconditional success messages hid the
+		// no-op removal in issue #727.
+		var deregErr error
 		if h.OS == "windows" {
 			cmd := fmt.Sprintf(
 				"%s; Set-Location -Path $runnerDir; & .\\config.cmd remove --token %s",
 				windowsRunnerDirAssignment(h, instanceName),
 				hostshell.PowerShellSingleQuote(removeToken),
 			)
-			h.RunShell(cmd)
+			_, deregErr = h.RunShell(cmd)
 		} else {
 			cmd := fmt.Sprintf("cd %s && ./config.sh remove --token '%s'", dir, removeToken)
-			h.Run(cmd)
+			_, deregErr = h.Run(cmd)
 		}
-		fmt.Fprintf(m.out(), "  %s: deregistered\n", instanceName)
+		if deregErr != nil {
+			fmt.Fprintf(m.out(), "  %s: warning: config remove failed: %v\n", instanceName, deregErr)
+		} else {
+			fmt.Fprintf(m.out(), "  %s: deregistered\n", instanceName)
+		}
 	}
 
 	if err := m.removeNativeDirectory(h, instanceName); err != nil {
@@ -677,9 +737,28 @@ func (m *Manager) removeNativeDirectory(h *host.Host, instanceName string) error
 		_, err := h.RunShell(fmt.Sprintf("%s; Remove-Item -Recurse -Force $runnerDir", windowsRunnerDirAssignment(h, instanceName)))
 		return err
 	}
-	dir := h.RunnerDir(instanceName)
-	_, err := h.Run(fmt.Sprintf("rm -rf %s", hostshell.PosixSingleQuote(dir)))
-	return err
+	// h.RunnerDir returns the unexpanded "$HOME/.gh-sr/runners/<name>".
+	// PosixSingleQuote-ing that freezes $HOME as a literal path segment, so
+	// rm -rf targets a nonexistent relative $HOME directory, exits 0, and
+	// the real runner directory survives (issue #727). Resolve $HOME to an
+	// absolute path first (as setupNative does for file writes), quote the
+	// absolute path, and verify the directory is actually gone afterwards.
+	absDir, err := posixAbsRunnerDir(h, instanceName)
+	if err != nil {
+		return fmt.Errorf("resolving runner directory for %s: %w", instanceName, err)
+	}
+	quoted := hostshell.PosixSingleQuote(absDir)
+	if _, err := h.Run(fmt.Sprintf("rm -rf %s", quoted)); err != nil {
+		return err
+	}
+	exists, err := hostshell.RemoteBoolCheck(h, "test -e "+quoted)
+	if err != nil {
+		return fmt.Errorf("verifying runner directory %s was removed: %w", absDir, err)
+	}
+	if exists {
+		return fmt.Errorf("runner directory %s still exists after rm -rf", absDir)
+	}
+	return nil
 }
 
 // statusNativeAndVersionAndJob returns the local runner state, the

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/an-lee/gh-sr/internal/config"
@@ -136,8 +137,9 @@ func TestManager_CleanupOffline(t *testing.T) {
 func TestManager_Start_OneSshRoundTripPerInstance(t *testing.T) {
 	t.Parallel()
 
-	probeCount := 0
-	startCount := 0
+	// Start runs instances concurrently, so the mock's counters must be
+	// atomic (previously a data race under -race).
+	var probeCount, startCount atomic.Int32
 	mock := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
@@ -145,10 +147,10 @@ func TestManager_Start_OneSshRoundTripPerInstance(t *testing.T) {
 			// svc.sh branch is taken (no GitHub API calls), and so the probe
 			// result is distinguishable from the start cmd below.
 			case strings.Contains(cmd, "svc.sh") && strings.Contains(cmd, ".config/systemd/user/") && strings.Contains(cmd, "/etc/systemd/system/"):
-				probeCount++
+				probeCount.Add(1)
 				return "S\n", nil
 			case strings.Contains(cmd, "svc.sh"):
-				startCount++
+				startCount.Add(1)
 				return "", nil
 			default:
 				return "", nil
@@ -166,11 +168,11 @@ func TestManager_Start_OneSshRoundTripPerInstance(t *testing.T) {
 	if err := m.Start(h, rc); err != nil {
 		t.Fatalf("Start failed: %v", err)
 	}
-	if probeCount != 3 {
-		t.Errorf("expected 3 combined-probe round-trips (1 per instance), got %d", probeCount)
+	if probeCount.Load() != 3 {
+		t.Errorf("expected 3 combined-probe round-trips (1 per instance), got %d", probeCount.Load())
 	}
-	if startCount != 3 {
-		t.Errorf("expected 3 start invocations, got %d", startCount)
+	if startCount.Load() != 3 {
+		t.Errorf("expected 3 start invocations, got %d", startCount.Load())
 	}
 }
 
