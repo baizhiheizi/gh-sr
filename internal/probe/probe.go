@@ -1,6 +1,5 @@
 // Package probe owns the tagged-stream wire protocol shared by the
-// one-SSH-round-trip probes (the cache server, the registry mirror, and the
-// agentic inner-hygiene sweep).
+// one-SSH-round-trip probes (runner status and disk-usage batches).
 //
 // A remote shell script emits a single stream of tagged lines; this module
 // renders those lines and decodes them back into per-target results. Emitting
@@ -11,8 +10,7 @@
 //
 // Two wire shapes exist, and both are rendered here:
 //
-//	echo "<tag>:<index>[|<tail>]"     — the indexed probes (registry, agentic)
-//	printf '<tag><format>\n' "<arg>"  — the flat cache probe
+//	echo "<tag>:<index>[|<tail>]"     — the indexed batch probes (status, disk)
 //
 // In both shapes the index and the payload are written verbatim, so an
 // adapter can embed a shell expression ("$n", "$out", "$(du -sb ...)") that the

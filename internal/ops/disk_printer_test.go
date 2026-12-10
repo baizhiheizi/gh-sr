@@ -146,7 +146,7 @@ func TestPrintDiskUsageTable(t *testing.T) {
 		got := buf.String()
 
 		// Header row is present.
-		for _, want := range []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "DOCKER-DATA", "DANGLING-VOLS", "OTHER", "BUSY", "ORPHAN"} {
+		for _, want := range []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "OTHER", "BUSY", "ORPHAN"} {
 			if !strings.Contains(got, want) {
 				t.Errorf("missing header %q in:\n%s", want, got)
 			}
@@ -358,30 +358,4 @@ func findBodyLine(t *testing.T, got, needle string) string {
 	}
 	t.Fatalf("body line for %q not found in:\n%s", needle, got)
 	return ""
-}
-
-// TestPrintDiskUsageTable_danglingColumn pins the DANGLING-VOLS column:
-// container-mode (and unknown/orphan) rows print the count measured inside
-// the runner's inner Docker; native rows print "-" because they have no
-// inner Docker to leak from.
-func TestPrintDiskUsageTable_danglingColumn(t *testing.T) {
-	t.Parallel()
-	var buf bytes.Buffer
-	PrintDiskUsageTable(&buf, []runner.DiskUsageEntry{
-		{Host: "h1", Instance: "ag-1", Mode: "container", TotalBytes: 1 << 30, DockerDataBytes: 1 << 30, DanglingVolumes: 4936},
-		{Host: "h1", Instance: "nat-1", Mode: "native", TotalBytes: 1 << 30},
-	})
-	got := buf.String()
-	if !strings.Contains(got, "DANGLING-VOLS") || !strings.Contains(got, "4936") {
-		t.Errorf("container row should print its dangling volume count:\n%s", got)
-	}
-	nativeRow := ""
-	for _, line := range strings.Split(got, "\n") {
-		if strings.Contains(line, "nat-1") {
-			nativeRow = line
-		}
-	}
-	if nativeRow == "" || !strings.Contains(nativeRow, "-") {
-		t.Errorf("native row should print '-' for DANGLING-VOLS, got %q", nativeRow)
-	}
 }

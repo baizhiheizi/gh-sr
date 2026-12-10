@@ -155,7 +155,6 @@ runners:
 		Count:     3,
 		Labels:    []string{"self-hosted", "x64"},
 		Ephemeral: true,
-		Profile:   "agentic",
 	}
 	if err := AddRunnerFull(cfgPath, opts); err != nil {
 		t.Fatal(err)
@@ -173,12 +172,11 @@ runners:
 	}
 	got := cfg.Runners[1]
 	if got.Name != "r2" || got.Org != "my-org" || got.Group != "my-group" ||
-		got.Host != "h1" || got.Count != 3 || got.Ephemeral != true || got.Profile != "agentic" {
+		got.Host != "h1" || got.Count != 3 || got.Ephemeral != true {
 		t.Errorf("runner miswired: %+v", got)
 	}
-	// applyAgenticDefaults auto-appends "agentic" to agentic runners during Load.
-	if len(got.Labels) != 3 || got.Labels[0] != "self-hosted" || got.Labels[1] != "x64" || got.Labels[2] != "agentic" {
-		t.Errorf("labels = %v, want [self-hosted x64 agentic]", got.Labels)
+	if len(got.Labels) != 2 || got.Labels[0] != "self-hosted" || got.Labels[1] != "x64" {
+		t.Errorf("labels = %v, want [self-hosted x64]", got.Labels)
 	}
 }
 
@@ -211,7 +209,7 @@ runners:
 	if got.Count != 1 {
 		t.Errorf("count = %d, want 1 (Load normalizes omitted count)", got.Count)
 	}
-	if got.Org != "" || got.Group != "" || got.Ephemeral || got.Profile != "" || len(got.Labels) != 0 {
+	if got.Org != "" || got.Group != "" || got.Ephemeral || len(got.Labels) != 0 {
 		t.Errorf("unset fields should stay zero: %+v", got)
 	}
 
@@ -240,7 +238,7 @@ runners:
 	for i := 0; i+1 < len(added.Content); i += 2 {
 		written[added.Content[i].Value] = true
 	}
-	for _, key := range []string{"count", "labels", "ephemeral", "profile", "org", "group"} {
+	for _, key := range []string{"count", "labels", "ephemeral", "org", "group"} {
 		if written[key] {
 			t.Errorf("default-valued key %q should not be written for the new runner; keys: %v", key, written)
 		}

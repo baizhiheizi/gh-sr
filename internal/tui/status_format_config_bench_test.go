@@ -18,7 +18,7 @@ var benchFormatConfigCfg = func() *config.Config {
 	}
 	runners := []config.RunnerConfig{
 		{Name: "native-default", Repo: "baizhiheizi/gh-sr", Host: "alpha", Count: 1, Labels: []string{"self-hosted", "linux", "amd64"}},
-		{Name: "container-ci", Repo: "baizhiheizi/gh-sr", Host: "bravo", Count: 2, RunnerMode: config.RunnerModeContainer, Labels: []string{"self-hosted", "linux", "arm64"}},
+		{Name: "container-ci", Repo: "baizhiheizi/gh-sr", Host: "bravo", Count: 2, Labels: []string{"self-hosted", "linux", "arm64"}},
 		{Name: "ephemeral-uat", Org: "my-org", Group: "uat-pool", Host: "charlie", Count: 1, Ephemeral: true, Labels: []string{"self-hosted", "darwin", "arm64"}},
 		{Name: "windows-build", Repo: "baizhiheizei/win", Host: "alpha", Count: 1, Labels: []string{"self-hosted", "windows", "amd64"}},
 	}

@@ -270,9 +270,6 @@ func TestGitHubAndManager_wireFromToken(t *testing.T) {
 	if mgrErr != nil || m == nil {
 		t.Fatalf("Manager must build when the token resolves, got (%v, %v)", m, mgrErr)
 	}
-	if m.GhSrVersion != "test-version" {
-		t.Errorf("GhSrVersion = %q, want session stamp test-version", m.GhSrVersion)
-	}
 	var wantOut io.Writer = &buf
 	if m.Out != wantOut {
 		t.Error("Manager.Out must be the writer passed to Manager()")
@@ -288,11 +285,8 @@ func TestGitHubAndManager_wireFromToken(t *testing.T) {
 	if m2Err != nil || m2 == nil {
 		t.Fatalf("Manager must build from a nil config, got (%v, %v)", m2, m2Err)
 	}
-	if m2.ContainerImageBaseImage != "" {
-		t.Errorf("nil config must yield zero derived fields, got image base %q", m2.ContainerImageBaseImage)
-	}
-	if m2.GhSrVersion != "v2" {
-		t.Errorf("GhSrVersion = %q, want session stamp v2", m2.GhSrVersion)
+	if m2.NPMRegistry != "" {
+		t.Errorf("nil config must yield zero derived fields, got npm registry %q", m2.NPMRegistry)
 	}
 }
 
@@ -305,16 +299,16 @@ func TestDoctorInput_assemblesRunInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	in := s.DoctorInput("h1", "o/r", true, true)
+	in := s.DoctorInput("h1", "o/r", true)
 	if in.ConfigPath != s.ConfigPath || in.EnvPath != s.EnvPath {
 		t.Errorf("paths not carried: cfg=%q env=%q", in.ConfigPath, in.EnvPath)
 	}
 	if in.Config != s.Config || in.ConfigErr != s.ConfigErr {
 		t.Error("config (and its recorded error) must be carried by reference")
 	}
-	if in.FilterHost != "h1" || in.FilterRepo != "o/r" || !in.Strict || !in.CheckLockfiles {
-		t.Errorf("flags not carried: host=%q repo=%q strict=%v lockfiles=%v",
-			in.FilterHost, in.FilterRepo, in.Strict, in.CheckLockfiles)
+	if in.FilterHost != "h1" || in.FilterRepo != "o/r" || !in.Strict {
+		t.Errorf("flags not carried: host=%q repo=%q strict=%v",
+			in.FilterHost, in.FilterRepo, in.Strict)
 	}
 	if in.GitHub == nil {
 		t.Error("GitHub field must carry the built client")
@@ -334,7 +328,7 @@ func TestDoctorFix_wiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code := DoctorFix(&buf, s, false, "no-such-host", "", false, false)
+		code := DoctorFix(&buf, s, false, "no-such-host", "", false)
 		if code != 0 {
 			t.Fatalf("warn-only doctor run must exit 0, got %d:\n%s", code, buf.String())
 		}
@@ -352,7 +346,7 @@ func TestDoctorFix_wiring(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		code := DoctorFix(&buf, s, true, "", "", false, false)
+		code := DoctorFix(&buf, s, true, "", "", false)
 		if code != 1 {
 			t.Fatalf("config failure must exit 1, got %d:\n%s", code, buf.String())
 		}

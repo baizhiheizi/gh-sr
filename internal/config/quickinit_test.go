@@ -8,7 +8,7 @@ import (
 
 // TestQuickInitSeed_pinsSeed pins the quick-init seed contract: the file
 // written through AddHost/AddRunnerFull loads, the host and runner round-trip
-// exactly, the profile propagates, and re-seeding overwrites rather than
+// exactly, and re-seeding overwrites rather than
 // appending (the caller owns the overwrite confirmation).
 func TestQuickInitSeed_pinsSeed(t *testing.T) {
 	t.Parallel()
@@ -42,17 +42,13 @@ func TestQuickInitSeed_pinsSeed(t *testing.T) {
 	if rc.Name != "gh-sr-runner-host" || rc.Repo != "owner/repo" || rc.Host != "runner-host" || rc.Count != 3 {
 		t.Errorf("runner miswired: %+v", rc)
 	}
-	if rc.Profile == "agentic" {
-		t.Error("empty profile must not become agentic")
-	}
 
 	// Overwrite semantics: seeding again replaces the file wholesale.
 	err = QuickInitSeed(path, "local", "local", AddRunnerOpts{
-		Name:    "repo-local",
-		Repo:    "owner/other",
-		Host:    "local",
-		Count:   1,
-		Profile: "agentic",
+		Name:  "repo-local",
+		Repo:  "owner/other",
+		Host:  "local",
+		Count: 1,
 	})
 	if err != nil {
 		t.Fatalf("re-seed must load: %v", err)
@@ -64,8 +60,8 @@ func TestQuickInitSeed_pinsSeed(t *testing.T) {
 	if _, ok := cfg.Hosts["runner-host"]; ok {
 		t.Error("re-seed must overwrite, not append (old host still present)")
 	}
-	if len(cfg.Runners) != 1 || cfg.Runners[0].Profile != "agentic" {
-		t.Errorf("re-seed runner = %+v, want one agentic runner", cfg.Runners)
+	if len(cfg.Runners) != 1 || cfg.Runners[0].Name != "repo-local" {
+		t.Errorf("re-seed runner = %+v, want the new local runner", cfg.Runners)
 	}
 
 	// The seed lives on disk where the caller's editor flow expects it.

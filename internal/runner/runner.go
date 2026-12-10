@@ -5,72 +5,23 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/an-lee/gh-sr/internal/autostart"
-	"github.com/an-lee/gh-sr/internal/cache"
 	"github.com/an-lee/gh-sr/internal/config"
 	"github.com/an-lee/gh-sr/internal/fanout"
 	"github.com/an-lee/gh-sr/internal/host"
-	"github.com/an-lee/gh-sr/internal/registry"
-	"github.com/an-lee/gh-sr/internal/sharedcache"
 )
 
 type Manager struct {
 	GitHub *GitHubClient
 	// Out receives progress messages from runner operations. If nil, os.Stdout is used.
 	Out io.Writer
-	// GhSrVersion is the gh-sr CLI version (e.g. Makefile -X main.version). Used for
-	// container image layout revision and Docker image labels.
-	GhSrVersion string
-	// ContainerImageExtraApt is global extra apt packages for the gh-sr/agentic-runner
-	// image (from runners.yml container_runner_image). Set by ops before container setup.
-	ContainerImageExtraApt []string
-	// ContainerImageToolcache is the global tool-cache bake list for the
-	// gh-sr/agentic-runner image (from runners.yml container_runner_image.toolcache).
-	// Set by ops before container setup.
-	ContainerImageToolcache []config.ContainerToolcacheEntry
-	// ContainerImageBaseImage is the base (fork) runner image the gh-sr/agentic-runner
-	// image derives FROM (from runners.yml container_runner_image.base_image). Empty
-	// means the defaultForkRunnerImage constant; see containerImageBaseImage().
-	ContainerImageBaseImage string
-	// Cache optionally wires the per-host local Actions cache server (from the
-	// runners.yml cache: section; nil = disabled = runners use GitHub's cache
-	// service). Read-only for the Manager: createContainerInstance resolves the
-	// runner-facing URL per host so concurrent host goroutines never share
-	// mutable state. Deployed by ops via the cache package.
-	Cache *cache.Settings
-	// RegistryMirror optionally wires the per-host Docker registry pull-through
-	// mirror (from the runners.yml registry_mirror: section; nil = disabled =
-	// runners' inner dockerd pulls straight from Docker Hub). Read-only for the
-	// Manager: createContainerInstance resolves the runner-facing URL per host
-	// so concurrent host goroutines never share mutable state. Deployed by ops
-	// via the registry package.
-	RegistryMirror *registry.Settings
-	// NPMRegistry, when non-empty, is injected as GH_SR_NPM_REGISTRY so the
-	// entrypoint writes /home/runner/.npmrc pointing npm/npx/pnpm/bun at an
-	// alternative registry (runners.yml npm_registry; e.g. a mirror reachable
-	// without the WAN proxy). Empty = npm's default registry.
+	// NPMRegistry, when non-empty, is written to the runner user's ~/.npmrc
+	// during setup so npm/npx/pnpm/bun install from an alternative registry
+	// (runners.yml npm_registry; e.g. a mirror reachable without the WAN
+	// proxy). Empty = npm's default registry.
 	NPMRegistry string
-	// SharedCaches lists the shared cache volumes to mount into every
-	// container-mode runner instance (runners.yml shared_caches). The single
-	// per-cache definition — volume name, container mount path, env export,
-	// default — lives in the sharedcache module; this is just the resolved
-	// enabled set, in table order. Empty = no shared volumes. Baked at
-	// `docker create`: containers predating an enablement keep the old
-	// mounts until recreated (doctor's checkContainerExtras guards that
-	// drift).
-	SharedCaches []sharedcache.Cache
-	// ContainerMTU, when > 0, forces the inner/outer Docker MTU for container-mode runners
-	// (overriding host egress MTU auto-detection). From runners.yml
-	// container_runner_image.mtu; set by ops before container setup. 0 = auto-detect.
-	ContainerMTU int
-	// ContainerDockerdStartTimeout is seconds to wait for inner dockerd bootstrap.
-	ContainerDockerdStartTimeout int
-	// ContainerBootstrapMaxRetries is consecutive dockerd bootstrap failures before giving up.
-	ContainerBootstrapMaxRetries int
-	// ContainerStartStaggerSeconds is delay between starting container instances on one host.
-	ContainerStartStaggerSeconds int
 }
 
 func (m *Manager) out() io.Writer {
@@ -92,64 +43,20 @@ type RunnerStatus struct {
 	Repo     string // DisplayTarget: owner/repo or org:<name> [group=<name>]
 	Labels   string
 	Mode     string
-	// ContainerImage is the Docker image ref from the container config (runner_mode: container only).
-	// Empty for native runners or when the container does not exist.
-	ContainerImage string
-	// ContainerImageRevision is the gh-sr.image-revision label on the running image (empty if missing).
-	ContainerImageRevision string
-	// ContainerImageBuild is a short match hint: "-", "?", "ok (hexprefix)", "stale (hexprefix)".
-	ContainerImageBuild string
-	Local               string // "running", "stopped", "not installed", "service error", "restarting", "failed"
-	Remote              string // from GitHub API: "online", "offline", ""
-	Busy                bool
+	// Version is the installed actions-runner version ("-" when unknown).
+	Version string
+	Local   string // "running", "stopped", "not installed", "service error", "restarting", "failed"
+	Remote  string // from GitHub API: "online", "offline", ""
+	Busy    bool
 }
 
 func (m *Manager) Setup(h *host.Host, rc config.RunnerConfig) error {
-	if rc.IsContainerMode() {
-		return m.setupContainer(h, rc)
-	}
 	return m.setupNative(h, rc)
 }
 
-func (m *Manager) containerImageExtraApt() []string {
-	if m == nil {
-		return nil
-	}
-	return m.ContainerImageExtraApt
-}
-
-// containerImageToolcache returns the configured tool-cache bake list (nil-safe).
-func (m *Manager) containerImageToolcache() []config.ContainerToolcacheEntry {
-	if m == nil {
-		return nil
-	}
-	return m.ContainerImageToolcache
-}
-
-// containerImageBaseImage returns the configured fork base image, defaulting to
-// defaultForkRunnerImage when unset so Manager works in zero-config contexts
-// (tests, native-only hosts) without ops wiring.
-func (m *Manager) containerImageBaseImage() string {
-	if m == nil || m.ContainerImageBaseImage == "" {
-		return defaultForkRunnerImage
-	}
-	return m.ContainerImageBaseImage
-}
-
-// containerMTU returns the configured MTU override for container runners (0 = auto-detect).
-func (m *Manager) containerMTU() int {
-	if m == nil {
-		return 0
-	}
-	return m.ContainerMTU
-}
-
-// NeedsSetup checks whether a runner requires setup before it can start.
-// Checks if any instance is missing the .runner config file (native) or container (container mode).
+// NeedsSetup checks whether a runner requires setup before it can start:
+// true when any instance is missing its runner directory or .runner config.
 func (m *Manager) NeedsSetup(h *host.Host, rc config.RunnerConfig) bool {
-	if rc.IsContainerMode() {
-		return m.needsSetupContainer(h, rc)
-	}
 	for _, name := range rc.InstanceNames() {
 		ok, _ := NativeRunnerConfigPresent(h, name)
 		if !ok {
@@ -168,17 +75,6 @@ func (m *Manager) EnsureSetup(h *host.Host, rc config.RunnerConfig) error {
 	return m.Setup(h, rc)
 }
 
-// RebuildImage rebuilds the container runner Docker image for container-mode
-// runners (agentic or not), recreates each container instance (preserving runner
-// state), and starts them. Native-mode runners are a no-op (return nil).
-func (m *Manager) RebuildImage(h *host.Host, rc config.RunnerConfig) error {
-	if !rc.IsContainerMode() {
-		fmt.Fprintf(m.out(), "  %s: skipping rebuild (not runner_mode: container)\n", rc.Name)
-		return nil
-	}
-	return m.rebuildContainerImage(h, rc)
-}
-
 func (m *Manager) startAutostartWithDarwinFallback(h *host.Host, rc config.RunnerConfig, name string) error {
 	err := autostart.Start(h, name)
 	if err != nil && h.OS == "darwin" {
@@ -189,96 +85,93 @@ func (m *Manager) startAutostartWithDarwinFallback(h *host.Host, rc config.Runne
 }
 
 func (m *Manager) Start(h *host.Host, rc config.RunnerConfig) error {
-	if rc.IsContainerMode() {
-		stagger := m.containerStartStaggerSeconds()
-		for i, name := range rc.InstanceNames() {
-			if i > 0 && stagger > 0 {
-				time.Sleep(time.Duration(i*stagger) * time.Second)
-			}
-			env := m.newContainerEnvironment(h, rc, i, name)
-			if err := env.Start(); err != nil {
-				return err
-			}
-			fmt.Fprintf(m.out(), "  %s: container started\n", name)
-			if containerLogsContainStaleRegistration(h, name) {
-				fmt.Fprintf(m.out(), "  %s: registration expired on GitHub, re-creating container...\n", name)
-				if err := m.recoverContainerStaleRegistration(h, rc, i, name); err != nil {
-					return fmt.Errorf("recovering stale registration for %s: %w", name, err)
-				}
-				fmt.Fprintf(m.out(), "  %s: container re-created with fresh registration\n", name)
-			}
-			// Health-gate: confirm the slot is actually ready (inner dockerd up,
-			// runner registered) before treating it as available. Non-fatal so a
-			// slow first boot does not fail `gh sr up`; doctor surfaces persistent issues.
-			if err := env.AwaitHealthy(defaultContainerHealthTimeout); err != nil {
-				fmt.Fprintf(m.out(), "  %s: warning: not ready yet: %v\n", name, err)
-			} else {
-				fmt.Fprintf(m.out(), "  %s: ready (inner dockerd up, runner registered)\n", name)
-			}
-		}
-		return nil
+	// Instances start concurrently (bounded): each start is one probe plus
+	// one service invocation, so serial startup cost grows linearly with
+	// fleet size for no reason. Per-instance logs are collected and printed
+	// in instance order after all finish, keeping output deterministic; the
+	// first error in instance order is returned.
+	names := rc.InstanceNames()
+	logs := make([]string, len(names))
+	errs := make([]error, len(names))
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for idx, name := range names {
+		wg.Add(1)
+		go func(idx int, name string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			var sb strings.Builder
+			logs[idx] = func() string {
+				err := m.startOne(h, rc, name, &sb)
+				errs[idx] = err
+				return sb.String()
+			}()
+		}(idx, name)
 	}
-
-	for _, name := range rc.InstanceNames() {
-		// One SSH round-trip per instance that answers both "is svc.sh deployed?"
-		// and "which autostart kind is installed?". Replaces the previous
-		// svc.sh probe + autostart.Detect pair (2 SSH per instance).
-		hasSvc, kind, derr := linuxSvcAndAutostartProbe(h, name)
-		if derr != nil {
-			return fmt.Errorf("starting %s: %w", name, derr)
-		}
-
-		// Prefer svc.sh for Linux if it's deployed
-		if hasSvc {
-			dir := h.RunnerDir(name)
-			// Install the systemd unit first if not already installed (.service file is the marker).
-			cmd := fmt.Sprintf("cd %s && %s\nif [ ! -f .service ]; then $SUDO ./svc.sh install; fi\n$SUDO ./svc.sh start", dir, strings.TrimSpace(sudoPrelude()))
-			out, err := h.Run(cmd)
-			if err != nil {
-				return fmt.Errorf("starting %s via svc.sh: %w", name, err)
-			}
-			fmt.Fprintf(m.out(), "  %s: %s\n", name, strings.TrimSpace(out))
-			continue
-		}
-
-		var err error
-		if kind != autostart.KindNone {
-			err = m.startAutostartWithDarwinFallback(h, rc, name)
-		} else {
-			// Auto-install autostart for non-ephemeral runners so the runner
-			// auto-restarts on crash and starts on boot.
-			if !rc.Ephemeral {
-				fmt.Fprintf(m.out(), "  %s: installing autostart for always-on...\n", name)
-				if ierr := autostart.Install(h, name, autostart.InstallOpts{}); ierr != nil {
-					fmt.Fprintf(m.out(), "  %s: warning: failed to install autostart: %v\n", name, ierr)
-					// Fall back to direct start; autostart install failure is non-fatal.
-				}
-				// Re-detect after install attempt.
-				hasSvc, kind, _ = linuxSvcAndAutostartProbe(h, name)
-			}
-			if kind != autostart.KindNone {
-				err = m.startAutostartWithDarwinFallback(h, rc, name)
-			} else {
-				err = m.startNative(h, rc, name)
-			}
-		}
+	wg.Wait()
+	for _, l := range logs {
+		fmt.Fprint(m.out(), l)
+	}
+	for _, err := range errs {
 		if err != nil {
-			return fmt.Errorf("starting %s: %w", name, err)
+			return err
 		}
 	}
 	return nil
 }
 
-func (m *Manager) Stop(h *host.Host, rc config.RunnerConfig) error {
-	if rc.IsContainerMode() {
-		for _, name := range rc.InstanceNames() {
-			if err := m.stopContainer(h, name); err != nil {
-				return err
-			}
-			fmt.Fprintf(m.out(), "  %s: container stopped\n", name)
-		}
-		return nil
+// startOne starts a single instance, writing progress lines to sb.
+func (m *Manager) startOne(h *host.Host, rc config.RunnerConfig, name string, sb *strings.Builder) error {
+	// One SSH round-trip per instance that answers both "is svc.sh deployed?"
+	// and "which autostart kind is installed?".
+	hasSvc, kind, derr := linuxSvcAndAutostartProbe(h, name)
+	if derr != nil {
+		return fmt.Errorf("starting %s: %w", name, derr)
 	}
+
+	// Prefer svc.sh for Linux if it's deployed. When it cannot run (the
+	// common case on a single-user local host without passwordless sudo:
+	// svc.sh install/start need root), fall back to the autostart/direct
+	// path below instead of failing the whole start.
+	if hasSvc {
+		dir := h.RunnerDir(name)
+		cmd := fmt.Sprintf("cd %s && %s\nif [ ! -f .service ]; then $SUDO ./svc.sh install; fi\n$SUDO ./svc.sh start", dir, strings.TrimSpace(sudoPrelude()))
+		out, err := h.Run(cmd)
+		if err != nil {
+			fmt.Fprintf(sb, "  %s: warning: svc.sh start failed (%v); falling back to autostart/direct start\n", name, err)
+		} else {
+			fmt.Fprintf(sb, "  %s: %s\n", name, strings.TrimSpace(out))
+			return nil
+		}
+	}
+
+	var err error
+	if kind != autostart.KindNone {
+		err = m.startAutostartWithDarwinFallback(h, rc, name)
+	} else {
+		// Auto-install autostart for non-ephemeral runners so the runner
+		// auto-restarts on crash and starts on boot.
+		if !rc.Ephemeral {
+			fmt.Fprintf(sb, "  %s: installing autostart for always-on...\n", name)
+			if ierr := autostart.Install(h, name, autostart.InstallOpts{CPUs: rc.CPUs, Memory: rc.Memory}); ierr != nil {
+				fmt.Fprintf(sb, "  %s: warning: failed to install autostart: %v\n", name, ierr)
+			}
+			hasSvc, kind, _ = linuxSvcAndAutostartProbe(h, name)
+		}
+		if kind != autostart.KindNone {
+			err = m.startAutostartWithDarwinFallback(h, rc, name)
+		} else {
+			err = m.startNative(h, rc, name)
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("starting %s: %w", name, err)
+	}
+	return nil
+}
+
+func (m *Manager) Stop(h *host.Host, rc config.RunnerConfig) error {
 
 	for _, name := range rc.InstanceNames() {
 		// One SSH round-trip per instance that answers both "is svc.sh deployed?"
@@ -323,46 +216,17 @@ func (m *Manager) Stop(h *host.Host, rc config.RunnerConfig) error {
 
 func (m *Manager) Remove(h *host.Host, rc config.RunnerConfig) error {
 	for _, name := range rc.InstanceNames() {
-		if rc.IsContainerMode() {
-			if err := m.removeContainer(h, rc, name); err != nil {
-				return fmt.Errorf("removing %s: %w", name, err)
-			}
-		} else {
-			if err := m.removeNative(h, rc, name); err != nil {
-				return fmt.Errorf("removing %s: %w", name, err)
-			}
+		if err := m.removeNative(h, rc, name); err != nil {
+			return fmt.Errorf("removing %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
 func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, error) {
-	// Hoist loop-invariant values: EffectiveRunnerMode, DisplayTarget, and the
-	// container-image layout revision return the same result for every
-	// instance of a given RunnerConfig (containerImageLayoutRevision only
-	// depends on m.GhSrVersion + m.containerImageBaseImage() +
-	// m.containerImageExtraApt(), which are static during one Status() call).
-	// Computing them once outside the loop saves N-1 repeat calls; for a
-	// Count=10 RunnerConfig that is 9 wasted sha256-hashes-of-the-embedded-
-	// container-image (~30µs and 150KB per call) on every per-tick refresh.
-	//
-	// Labels are the one value that legitimately differs per row since #640:
-	// with Count > 1 every instance carries `<label>-<N>` aliases, so the
-	// joined string cannot be hoisted. Rendering it is still allocation-lean:
-	// the core set (CoreLabels) and a scratch buffer are materialized once
-	// below, and each row pays exactly ONE allocation — the final string copy
-	// out of the shared buffer (config.AppendJoinedLabelsFromCore writes into
-	// lblBuf[:0]). Building the row strings via EffectiveLabelsForInstance +
-	// strings.Join instead cost ~8 allocs per row and tripled Status's
-	// allocs/op on the Count=16 bench (75 → 200), tripping bench-compare's
-	// fail gate; this form stays inside it. With Count <= 1 the rows are
-	// identical again and we hoist a single string exactly like the pre-#640
-	// layout (strings.Join(core, ", ") is the same two allocs the hoisted
-	// EffectiveLabelsForInstance call used to cost).
-	mode := rc.EffectiveRunnerMode()
+	mode := config.RunnerModeNative
 	repo := rc.DisplayTarget()
 	host := rc.Host
-	isContainer := rc.IsContainerMode()
 
 	core := rc.CoreLabels(h.OS, h.Arch)
 	labelsIdentical := rc.Count <= 1
@@ -377,11 +241,6 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 	// heap-allocate the captured set (a measurable alloc/op on the Status
 	// benchmarks); the two row loops inline the two-line branch instead.
 
-	var expectedLayoutRev string
-	if isContainer {
-		expectedLayoutRev = containerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
-	}
-
 	names := rc.InstanceNames()
 	statuses := make([]RunnerStatus, 0, len(names))
 
@@ -393,12 +252,8 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 	// are POSIX/systemd-shape only).
 	var batch []statusBatchResult
 	batchOK := false
-	if len(names) > 0 {
-		if isContainer {
-			batch, batchOK = containerStatusBatch(h, names)
-		} else if h.OS == "linux" {
-			batch, batchOK = statusNativeBatch(h, names)
-		}
+	if len(names) > 0 && h.OS == "linux" {
+		batch, batchOK = statusNativeBatch(h, names)
 	}
 
 	if batchOK {
@@ -414,21 +269,14 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 				Labels:   labels,
 				Mode:     mode,
 			}
-			if isContainer {
-				s.Local = batch[i].local
-				s.ContainerImage = batch[i].image
-				s.ContainerImageRevision = batch[i].imageRev
-				s.ContainerImageBuild = formatContainerImageBuild(s.Local, expectedLayoutRev, s.ContainerImageRevision)
-			} else {
-				s.Local = batch[i].local
-				// Version "-" mirrors statusNativeAndVersion's missing
-				// .runner-version contract so the BUILD cell renders the
-				// same dash.
-				if batch[i].version == "" {
-					batch[i].version = "-"
-				}
-				s.ContainerImageBuild = batch[i].version
+			s.Local = batch[i].local
+			// Version "-" mirrors statusNativeAndVersion's missing
+			// .runner-version contract so the version cell renders the
+			// same dash.
+			if batch[i].version == "" {
+				batch[i].version = "-"
 			}
+			s.Version = batch[i].version
 			statuses = append(statuses, s)
 		}
 		return statuses, nil
@@ -447,15 +295,12 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 			Mode:     mode,
 		}
 
-		if isContainer {
-			s.Local, s.ContainerImage, s.ContainerImageRevision = m.containerLocalStatusImageAndRevision(h, name)
-			s.ContainerImageBuild = formatContainerImageBuild(s.Local, expectedLayoutRev, s.ContainerImageRevision)
-		} else {
+		{
 			// statusNativeAndVersion folds the .runner-version read into
 			// the same Linux combined probe (V marker), so the per-tick
 			// native path saves one SSH round-trip per instance vs the
 			// previous separate statusNative + nativeRunnerVersion pair.
-			s.Local, s.ContainerImageBuild = statusNativeAndVersion(h, name)
+			s.Local, s.Version = statusNativeAndVersion(h, name)
 		}
 		statuses = append(statuses, s)
 	}
@@ -464,9 +309,6 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 }
 
 func (m *Manager) Logs(h *host.Host, rc config.RunnerConfig, instanceName string) (string, error) {
-	if rc.IsContainerMode() {
-		return m.logsContainer(h, instanceName)
-	}
 	return m.logsNative(h, instanceName)
 }
 

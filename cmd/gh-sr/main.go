@@ -78,14 +78,10 @@ With no subcommand, gh sr opens the interactive dashboard on a terminal; use gh 
 		upCmd(),
 		downCmd(),
 		restartCmd(),
-		rebuildCmd(),
 		statusCmd(),
 		logsCmd(),
 		cleanupCmd(),
 		diskCmd(),
-		cacheCmd(),
-		registryCmd(),
-		imagesCmd(),
 		updateCmd(),
 		removeCmd(),
 		serviceCmd(),
@@ -301,13 +297,6 @@ func runQuickInit(runnersPath string, force bool) error {
 		count = 1
 	}
 
-	profileStr := prompt(`Runner profile ("agentic" for GitHub Agentic Workflows, or empty)`, "")
-
-	seedProfile := ""
-	if profileStr == "agentic" {
-		seedProfile = "agentic"
-	}
-
 	if _, err := os.Stat(runnersPath); err == nil && !force {
 		fmt.Printf("\n%s already exists. Overwrite? [y/N]: ", runnersPath)
 		if scanner.Scan() {
@@ -322,11 +311,10 @@ func runQuickInit(runnersPath string, force bool) error {
 	// interface every other config edit uses, and is validated before
 	// QuickInitSeed writes it.
 	if err := config.QuickInitSeed(runnersPath, hostName, addr, config.AddRunnerOpts{
-		Name:    runnerName,
-		Repo:    repo,
-		Host:    hostName,
-		Count:   count,
-		Profile: seedProfile,
+		Name:  runnerName,
+		Repo:  repo,
+		Host:  hostName,
+		Count: count,
 	}); err != nil {
 		return err
 	}
@@ -337,9 +325,6 @@ func runQuickInit(runnersPath string, force bool) error {
 	fmt.Printf("  Host:   %s (%s)\n", hostName, addr)
 	fmt.Printf("  Runner: %s -> %s (x%d)\n", runnerName, repo, count)
 	fmt.Println("  Labels: auto-generated from host os/arch")
-	if profileStr == "agentic" {
-		fmt.Println("  Profile: agentic (GitHub Agentic Workflows)")
-	}
 	fmt.Println()
 	fmt.Println("Next steps:")
 	fmt.Println("  gh sr doctor   # verify config, GitHub access, and host connectivity")
@@ -389,7 +374,6 @@ func addRunnerCmd() *cobra.Command {
 		count     int
 		labels    []string
 		ephemeral bool
-		profile   string
 	)
 	cmd := &cobra.Command{
 		Use:   "runner <name>",
@@ -397,18 +381,9 @@ func addRunnerCmd() *cobra.Command {
 		Long: `Adds a runner to runners.yml. Labels are auto-generated from host os/arch if not specified.
 
 Use --org instead of --repo for organization-level runners, and --group
-to assign the runner to a runner group. Use --profile agentic for GitHub
-Agentic Workflows (gh-aw) runners; agentic runners always use container
-(Docker-in-Docker) isolation, so no runner_mode or MCP port config is needed.
-
-Agentic runners run the gh-aw v0.88+ rootless sandbox (no sudo, no iptables
-rules; the AWF firewall runs unprivileged on the inner Docker bridge) on a
-fork runner image, and point actions/cache at a per-host local cache server
-(deployed automatically; see gh sr cache and guides/local-cache.md).
-
-Workflows must be compiled with gh-aw >= v0.88 (gh aw compile). Point them
-at this runner with runs-on: self-hosted (or runs-on-slim / safe-outputs
-.runs-on in gh-aw workflow front matter).`,
+to assign the runner to a runner group. For multiple projects on one host,
+prefer a single org-level pool with per-project labels (runs-on routing)
+over one repo pool per project, so idle capacity is shared.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfgPath, err := config.ResolveConfigPath(cfgFile)
@@ -425,9 +400,6 @@ at this runner with runs-on: self-hosted (or runs-on-slim / safe-outputs
 			if host == "" {
 				return fmt.Errorf("--host is required")
 			}
-			if profile != "" && profile != "agentic" {
-				return fmt.Errorf("--profile must be empty or \"agentic\"")
-			}
 			opts := config.AddRunnerOpts{
 				Name:      name,
 				Repo:      repo,
@@ -437,7 +409,6 @@ at this runner with runs-on: self-hosted (or runs-on-slim / safe-outputs
 				Count:     count,
 				Labels:    labels,
 				Ephemeral: ephemeral,
-				Profile:   profile,
 			}
 			if err := config.AddRunnerFull(cfgPath, opts); err != nil {
 				return err
@@ -457,7 +428,6 @@ at this runner with runs-on: self-hosted (or runs-on-slim / safe-outputs
 	cmd.Flags().IntVar(&count, "count", 1, "number of parallel instances")
 	cmd.Flags().StringSliceVar(&labels, "labels", nil, "runner labels (auto-generated if empty)")
 	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "register as ephemeral (one job then deregister)")
-	cmd.Flags().StringVar(&profile, "profile", "", `runner profile: "agentic" for GitHub Agentic Workflows (gh-aw); runs in container (DinD) mode automatically`)
 	return cmd
 }
 
@@ -479,11 +449,10 @@ func configCmd() *cobra.Command {
 func doctorCmd() *cobra.Command {
 	var strict bool
 	var fix bool
-	var checkLockfiles bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check config, GitHub API access, and host prerequisites",
-		Long:  "Validates local paths, configuration, GitHub API access, and SSH targets. For runner_mode: native, checks host runner dirs. profile: agentic always uses container mode: checks outer Docker and --privileged, each gh-sr-<instance> container, inner dockerd, .runner inside the container, agentic rootless-sandbox hygiene (orphan awmg-mcpg/awf containers, host-gateway alias, node/zstd, docker socket access), and the local Actions cache server when enabled. See README \"Host setup\" for steps gh sr cannot automate.",
+		Long:  "Validates local paths, configuration, GitHub API access, and SSH targets: host DNS resolution, each native runner's install state, capacity posture, and disk usage. See README \"Host setup\" for steps gh sr cannot automate.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Unlike the runner commands, doctor degrades gracefully: a
@@ -494,7 +463,7 @@ func doctorCmd() *cobra.Command {
 				return err
 			}
 			w := cmd.OutOrStdout()
-			code := session.DoctorFix(w, s, fix, filterHost, filterRepo, strict, checkLockfiles)
+			code := session.DoctorFix(w, s, fix, filterHost, filterRepo, strict)
 			if code != 0 {
 				os.Exit(code)
 			}
@@ -503,7 +472,6 @@ func doctorCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&strict, "strict", false, "non-zero exit if any check is WARN (default: only FAIL fails the run)")
 	cmd.Flags().BoolVar(&fix, "fix", false, "automatically attempt to fix failures by re-running setup, then re-run doctor")
-	cmd.Flags().BoolVar(&checkLockfiles, "check-lockfiles", false, "also scan each scoped repo's compiled gh-aw workflows (*.lock.yml) for retired sudo/iptables-era artifacts; FAIL means the workflow must be recompiled with gh-aw >= v0.88 (requires network)")
 	return cmd
 }
 
@@ -645,213 +613,6 @@ func restartCmd() *cobra.Command {
 	}
 }
 
-// hostServiceCmdSpec describes one per-host service command group. The cache
-// server and the registry mirror expose the same status/deploy/remove
-// commands over the same --host filter, so both groups are built from this
-// one spec instead of being written out twice.
-type hostServiceCmdSpec struct {
-	use   string // "cache" / "registry"
-	short string
-	long  string
-
-	// statusShort and deployShort describe the two shared subcommands.
-	statusShort string
-	deployShort string
-
-	// removeShort, removeLong and purgeDesc describe the remove subcommand.
-	removeShort string
-	removeLong  string
-	purgeDesc   string
-
-	// pruneShort and prune wire the optional prune subcommand. Only the
-	// cache server has a management API, so the registry leaves them nil.
-	pruneShort string
-	prune      func(io.Writer, *config.Config, string) error
-
-	// The ops entry points behind the subcommands.
-	status func(io.Writer, *config.Config, string) error
-	deploy func(io.Writer, *config.Config, string) error
-	remove func(io.Writer, *config.Config, string, bool) error
-}
-
-// newHostServiceCmd builds a per-host service command group from spec.
-func newHostServiceCmd(spec hostServiceCmdSpec) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   spec.use,
-		Short: spec.short,
-		Long:  spec.long,
-	}
-	cmd.AddCommand(
-		&cobra.Command{
-			Use:   "status",
-			Short: spec.statusShort,
-			RunE:  runHostServiceCmd(spec.status),
-		},
-		&cobra.Command{
-			Use:   "deploy",
-			Short: spec.deployShort,
-			RunE:  runHostServiceCmd(spec.deploy),
-		},
-	)
-	if spec.prune != nil {
-		cmd.AddCommand(&cobra.Command{
-			Use:   "prune",
-			Short: spec.pruneShort,
-			RunE:  runHostServiceCmd(spec.prune),
-		})
-	}
-	cmd.AddCommand(newHostServiceRemoveCmd(spec))
-	return cmd
-}
-
-// newHostServiceRemoveCmd builds the remove subcommand shared by the
-// per-host service groups: the same --purge-data flag, wired to the
-// service's own removal.
-func newHostServiceRemoveCmd(spec hostServiceCmdSpec) *cobra.Command {
-	var purgeData bool
-	cmd := &cobra.Command{
-		Use:   "remove",
-		Short: spec.removeShort,
-		Long:  spec.removeLong,
-		RunE: runHostServiceCmd(func(w io.Writer, cfg *config.Config, filterHost string) error {
-			return spec.remove(w, cfg, filterHost, purgeData)
-		}),
-	}
-	cmd.Flags().BoolVar(&purgeData, "purge-data", false, spec.purgeDesc)
-	return cmd
-}
-
-// cacheCmd groups the per-host local Actions cache server management commands.
-// The server is deployed automatically before container runner setup/start
-// (when enabled); these commands inspect or uninstall it explicitly.
-func cacheCmd() *cobra.Command {
-	return newHostServiceCmd(hostServiceCmdSpec{
-		use:   "cache",
-		short: "Manage the per-host local Actions cache server",
-		long: `Deploy and manage a local GitHub Actions cache server (falcondev-oss
-github-actions-cache-server, one gh-sr-cache container per Linux host) so
-container runners serve actions/cache traffic from the host instead of GitHub's
-cache service. Artifacts and other non-cache traffic still pass through to
-GitHub, so safe-outputs keep working across hosts.
-
-The server is deployed automatically before container runner setup/start when
-cache.enabled is not false in runners.yml; use these commands to inspect it,
-prune stored entries, or uninstall it. gh sr remove never deletes the cache —
-gh sr cache remove is the only uninstall path.`,
-
-		statusShort: "Show cache server state, health, and storage per host",
-		deployShort: "Deploy (or start) the cache server container on hosts",
-		pruneShort:  "Delete all cache entries via the management API (best-effort)",
-
-		removeShort: "Stop and remove the cache server container",
-		removeLong: `Stops and removes the gh-sr-cache container. With --purge-data, also deletes
-the storage directory (all cached data plus the generated management key).
-Runner removal (gh sr remove) never touches the cache.`,
-		purgeDesc: "also delete the cache storage directory (all cached data)",
-
-		prune:  ops.CachePrune,
-		status: ops.CacheStatus,
-		deploy: ops.CacheDeploy,
-		remove: ops.CacheRemove,
-	})
-}
-
-// registryCmd groups the per-host Docker registry pull-through mirror
-// management commands. The mirror is deployed automatically before container
-// runner setup/start (when enabled); these commands inspect or uninstall it
-// explicitly.
-func registryCmd() *cobra.Command {
-	return newHostServiceCmd(hostServiceCmdSpec{
-		use:   "registry",
-		short: "Manage the per-host Docker registry pull-through mirrors",
-		long: `Deploy and manage Docker registry pull-through mirrors (registry:2, one
-gh-sr-registry container per Linux host plus one gh-sr-registry-<name> per
-extra registry_mirror.mirrors entry). Container runners' inner Docker pulls
-Docker Hub images through the first mirror, so every runner on the host
-shares one copy of each image layer instead of each downloading it over the
-WAN.
-
-The mirrors are deployed automatically before container runner setup/start
-when registry_mirror.enabled is not false in runners.yml, and the first
-mirror is wired into the runners' inner dockerd via daemon.json
-registry-mirrors on the next ` + "`gh sr rebuild`" + `. Only Docker Hub is
-redirected transparently — dockerd's registry-mirrors mechanism has no
-per-registry equivalent for ghcr.io (moby/moby#41456), so other registries
-are handled by registry_mirror.mirrors + registry_mirror.prefetch with
-` + "`gh sr images sync`" + ` instead. gh sr remove never deletes the mirrors —
-gh sr registry remove is the only uninstall path.`,
-
-		statusShort: "Show registry mirror state, health, and storage per host",
-		deployShort: "Deploy (or start) the registry mirror container on hosts",
-
-		removeShort: "Stop and remove the registry mirror container",
-		removeLong: `Stops and removes the gh-sr-registry container. With --purge-data, also
-deletes the storage directory (all mirrored image layers). Runner removal
-(gh sr remove) never touches the mirror.`,
-		purgeDesc: "also delete the mirror storage directory (all mirrored layers)",
-
-		status: ops.RegistryStatus,
-		deploy: ops.RegistryDeploy,
-		remove: ops.RegistryRemove,
-	})
-}
-
-// imagesCmd groups image-management commands for container runners.
-func imagesCmd() *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "images",
-		Short: "Manage images preloaded into container runners",
-		Long: `Manage images preloaded into container runners' inner Docker.
-
-The gh-aw stack (ghcr.io/github/gh-aw-firewall/agent, gh-aw-mcpg, squid,
-api-proxy, ...) is pulled from ghcr.io by every runner independently — dockerd
-has no per-registry mirror mechanism outside Docker Hub (moby/moby#41456), so
-each version bump costs N × WAN downloads on an N-runner host. List those
-images in registry_mirror.prefetch and sync them: each image is pulled once
-per host (through the matching registry_mirror.mirrors pull-through cache
-when one exists) and docker save | docker load-ed into every runner's inner
-dockerd. gh sr up and gh sr rebuild run the sync automatically.`,
-	}
-	cmd.AddCommand(imagesSyncCmd())
-	return cmd
-}
-
-func imagesSyncCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "sync",
-		Short: "Pull prefetch images once per host and load them into runner containers",
-		Long: `Pulls every registry_mirror.prefetch image once on each Linux host —
-through the matching registry_mirror.mirrors pull-through cache when one
-exists, else directly from the upstream — then loads it into every
-container-mode runner's inner dockerd (docker save | docker exec docker
-load), skipping runners that already have the exact image. Also runs
-automatically after gh sr up and gh sr rebuild.`,
-		RunE: runHostServiceCmd(ops.ImagesSync),
-	}
-}
-
-func rebuildCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "rebuild [runner-names...]",
-		Short: "Rebuild the container runner image and restart containers (container-mode only)",
-		Long: `Rebuilds the gh-sr/agentic-runner Docker image from the embedded sources
-(same image for all runner_mode: container runners, agentic or not), recreates
-the runner containers, and starts them. The image includes global
-container_runner_image.extra_apt_packages from runners.yml when set (see the
-agentic workflows guide).
-
-Changing container_runner_image.base_image, tag, or the embedded image
-sources changes the image fingerprint; rebuild is what picks the new image up
-(doctor flags a stale fingerprint). Runner state (the .runner registration
-file, work directories, and Docker layer cache inside the container) is
-preserved across the rebuild, so runners stay registered with GitHub and do
-not consume a new registration token.
-
-Runners with runner_mode: native are skipped (no error); only runner_mode: container rows are rebuilt.`,
-		RunE: runRunnerCmd(ops.RebuildImage),
-	}
-}
-
 func statusCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
@@ -912,17 +673,10 @@ func diskCmd() *cobra.Command {
 		Short: "Report and prune runner workspace disk usage",
 		Long: `Inspect and reclaim disk space under ~/.gh-sr/runners on runner hosts.
 
-Per-instance state includes _work (job checkouts), _temp, and docker-data (inner
-Docker image cache for container/agentic runners). Container-mode runners also
-accumulate dangling anonymous volumes inside the inner Docker — one per job that
-runs a VOLUME-declaring service image (postgres, redis, ...) and removes it
-without 'docker rm -v'. 'disk usage' measures docker-data from inside the
-container (the directory is root-only) and shows the dangling volume count.
-
-Prune clears _work/_temp on idle runners and, on container-mode runners, sweeps
-dangling anonymous volumes and untagged images from the inner Docker (also on
-busy runners — nothing references them). Tagged images are kept so the next job
-does not re-pull; use disk prune --prune-cache for that deeper reclaim.`,
+Per-instance state includes _work (job checkouts) and _temp. Prune clears
+them on idle runners; with --prune-docker it also prunes unused images and
+build cache on the host Docker daemon (once per host), which is where
+native jobs' container:/services: images live.`,
 	}
 	usage := diskUsageCmd()
 	cmd.AddCommand(usage, diskPruneCmd(), diskScheduleCmd())
@@ -954,20 +708,15 @@ func diskPruneCmd() *cobra.Command {
 	var (
 		dryRun         bool
 		yes            bool
-		pruneCache     bool
-		keepVolumes    bool
+		pruneDocker    bool
 		includeOrphans bool
 		force          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "prune [runner-names...]",
-		Short: "Reclaim disk on idle runners (_work and _temp; tagged images kept by default)",
-		Long: `Clears _work and _temp on idle runners. Container-mode runners additionally get
-an inner-Docker garbage sweep, busy or not: dangling anonymous volumes (leaked by
-service containers removed without 'docker rm -v') and untagged images. Nothing
-references those objects any more, so the sweep never costs a re-pull; named
-volumes and tagged images are kept so the next job does not re-pull gh-aw images.
-Use --prune-cache for a deeper reclaim that also runs inner docker system prune.
+		Short: "Reclaim disk on idle runners (_work and _temp)",
+		Long: `Clears _work and _temp on idle runners. With --prune-docker it also prunes
+unused images and build cache on the host Docker daemon once per host.
 
 Busy runners always skip the _work/_temp clear. Orphan directories (not in
 runners.yml) are removed only with --include-orphans.
@@ -975,8 +724,7 @@ runners.yml) are removed only with --include-orphans.
 Examples:
   gh sr disk prune --dry-run
   gh sr disk prune --yes
-  gh sr disk prune --yes --prune-cache
-  gh sr disk prune --yes --keep-volumes
+  gh sr disk prune --yes --prune-docker
   gh sr disk prune --yes --host my-linux-box`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, mgr, err := runnerCommandContext(cmd)
@@ -985,9 +733,8 @@ Examples:
 			}
 			opts := ops.DiskPruneOptions{
 				DryRun:         dryRun || !yes,
-				PruneCache:     pruneCache,
+				PruneDocker:    pruneDocker,
 				IncludeOrphans: includeOrphans,
-				KeepVolumes:    keepVolumes,
 				Force:          force,
 			}
 			_, err = ops.PruneDisk(cmd.OutOrStdout(), cfg, mgr, filterHost, filterRepo, args, opts)
@@ -996,8 +743,7 @@ Examples:
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print planned actions without executing (default unless --yes)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "execute prune (required to make changes)")
-	cmd.Flags().BoolVar(&pruneCache, "prune-cache", false, "also prune inner Docker cache (docker-data); default keeps cache for faster next job")
-	cmd.Flags().BoolVar(&keepVolumes, "keep-volumes", false, "skip the inner-Docker garbage sweep (dangling anonymous volumes + untagged images) on container runners")
+	cmd.Flags().BoolVar(&pruneDocker, "prune-docker", false, "also prune unused images and build cache on the host Docker daemon (once per host)")
 	cmd.Flags().BoolVar(&includeOrphans, "include-orphans", false, "remove instance directories not in runners.yml")
 	cmd.Flags().BoolVar(&force, "force", false, "prune when GitHub runner status is unknown")
 	return cmd

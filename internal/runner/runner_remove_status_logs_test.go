@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,100 +93,6 @@ func TestManagerRemove_dispatchesToRemoveNativeForEachInstance(t *testing.T) {
 	}
 }
 
-// TestManagerRemove_dispatchesToRemoveContainerForEachInstance covers the
-// container branch of Manager.Remove. The underlying removeContainer is
-// exercised through the orchestrator loop; the per-instance h.Run call
-// must contain the chained `docker stop` + `docker rm -f` + state-dir rm.
-func TestManagerRemove_dispatchesToRemoveContainerForEachInstance(t *testing.T) {
-	t.Parallel()
-
-	// Stub a 500 on the removal-token endpoint so the best-effort
-	// `docker exec ... config.sh remove` deregister is skipped, leaving
-	// only the chained teardown call to inspect.
-	ts := removalTokenStubServer(t, http.StatusInternalServerError, "")
-
-	var chainedCalls int
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			if strings.Contains(cmd, "docker stop") && strings.Contains(cmd, "docker rm -f") {
-				chainedCalls++
-			}
-			return "", nil
-		},
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Addr: "runner@vps", Arch: "amd64"})
-	h.SetConn(mock)
-
-	m := &Manager{
-		GitHub:      NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL),
-		GhSrVersion: "1.2.3",
-		Out:         io.Discard,
-	}
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      2,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	if err := m.Remove(h, rc); err != nil {
-		t.Fatalf("Remove(container): unexpected error: %v", err)
-	}
-	if chainedCalls != rc.Count {
-		t.Errorf("chained teardown calls = %d, want %d (one per instance)", chainedCalls, rc.Count)
-	}
-}
-
-// TestManagerRemove_propagatesRemoveContainerError verifies the container
-// branch surfaces the underlying removeContainer error wrapped with
-// "removing <name>: %w". We force the chained teardown to fail on the
-// first instance; the orchestrator must return immediately.
-func TestManagerRemove_propagatesRemoveContainerError(t *testing.T) {
-	t.Parallel()
-
-	ts := removalTokenStubServer(t, http.StatusInternalServerError, "")
-
-	sentinel := errors.New("ssh connection reset")
-	var visits int
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			if strings.Contains(cmd, "docker stop") && strings.Contains(cmd, "docker rm -f") {
-				visits++
-				return "", sentinel
-			}
-			return "", nil
-		},
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Addr: "runner@vps", Arch: "amd64"})
-	h.SetConn(mock)
-
-	m := &Manager{
-		GitHub: NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL),
-		Out:    io.Discard,
-	}
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      3,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	err := m.Remove(h, rc)
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("Remove error = %v, want sentinel %v", err, sentinel)
-	}
-	if !strings.Contains(err.Error(), "removing aw-1") {
-		t.Errorf("Remove error must wrap with 'removing <name>: %%w', got: %v", err)
-	}
-	if visits != 1 {
-		t.Errorf("early-exit visits = %d, want 1 (one instance before failure)", visits)
-	}
-}
-
 // TestManagerStatus_nativeIteratesAllInstances covers Manager.Status for
 // the native dispatch path: one RunnerStatus per InstanceNames() entry,
 // each with Local populated via statusNativeAndVersion. We pin the
@@ -235,10 +140,6 @@ func TestManagerStatus_nativeIteratesAllInstances(t *testing.T) {
 		if s.Mode != "native" {
 			t.Errorf("statuses[%d].Mode = %q, want native", i, s.Mode)
 		}
-		// ContainerImage fields stay empty in native mode.
-		if s.ContainerImage != "" {
-			t.Errorf("statuses[%d].ContainerImage = %q, want empty in native mode", i, s.ContainerImage)
-		}
 	}
 
 	// Per-instance label rendering (#640): Count=2 with default labels means
@@ -257,153 +158,6 @@ func TestManagerStatus_nativeIteratesAllInstances(t *testing.T) {
 	}
 	if !sawDistinct {
 		t.Errorf("statuses[0].Labels and statuses[1].Labels must differ per instance, got %q twice", statuses[0].Labels)
-	}
-}
-
-// TestManagerStatus_containerPopulatesImageAndBuild covers Manager.Status
-// for the container dispatch path: each RunnerStatus carries
-// Local + ContainerImage + ContainerImageRevision via containerLocalStatusImageAndRevision,
-// and ContainerImageBuild is computed via formatContainerImageBuild against
-// the hoisted containerImageLayoutRevision expected value. We verify both
-// the matching ("ok (<rev>)") and stale ("stale (<rev>)") branches in one
-// run by returning two different revisions for two instances.
-func TestManagerStatus_containerPopulatesImageAndBuild(t *testing.T) {
-	t.Parallel()
-
-	// Pin GhSrVersion + default base + no extra apt so containerImageLayoutRevision
-	// is stable across the two instances (and we can assert the exact
-	// expected value). Compute it once before wiring the mock so the
-	// RunFn closure can drive instance 1 with the matching revision
-	// → "ok (<short>)".
-	m := &Manager{
-		GitHub:      NewGitHubClient(""),
-		GhSrVersion: "1.2.3",
-		Out:         io.Discard,
-	}
-	expected := containerImageLayoutRevision(m.GhSrVersion, m.containerImageBaseImage(), m.containerImageExtraApt(), m.containerImageToolcache())
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			// containerLocalStatusOneShot runs its full pipeline as one
-			// h.Run command. The mock cannot execute the shell script, so
-			// we simulate the script's stdout for each instance:
-			//
-			//   script output for instance N (override="" path):
-			//     `|<configImage>|<digest>|<imageRev>\n`
-			//
-			// parseContainerStatusInspectOutput splits on `|` (status is
-			// the empty leading field, image = configImage, imageRev =
-			// the trailing field) and falls through to local="stopped"
-			// because status=="". Match by container name.
-			if strings.Contains(cmd, "gh-sr-aw-1") {
-				return "|gh-sr/agentic-runner:v1|sha256:ok|" + expected + "\n", nil
-			}
-			if strings.Contains(cmd, "gh-sr-aw-2") {
-				return "|gh-sr/agentic-runner:v1|sha256:stale|stale\n", nil
-			}
-			return "", nil
-		},
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
-	h.SetConn(mock)
-
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      2,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	// containerLocalStatusOneShot issues two `docker` calls per
-	// instance (combined into a single shell script passed to h.Run):
-	//   1. `docker inspect --format '{{.State.Status}}|{{.Config.Image}}|{{.Image}}' <cid>`
-	//      → status|configImage|digest.
-	//   2. `docker image inspect <digest> --format '{{index .Config.Labels ...}}'`
-	//      → the gh-sr.image-revision label.
-	// The mock simulates the script's stdout directly.
-
-	statuses, err := m.Status(h, rc)
-	if err != nil {
-		t.Fatalf("Status error: %v", err)
-	}
-	if len(statuses) != 2 {
-		t.Fatalf("statuses = %d, want 2", len(statuses))
-	}
-
-	// First instance: revision matches expected → "ok (<short>)".
-	if statuses[0].ContainerImage != "gh-sr/agentic-runner:v1" {
-		t.Errorf("statuses[0].ContainerImage = %q, want %q",
-			statuses[0].ContainerImage, "gh-sr/agentic-runner:v1")
-	}
-	if statuses[0].ContainerImageBuild != "ok ("+shortHead(expected)+")" {
-		t.Errorf("statuses[0].ContainerImageBuild = %q, want %q",
-			statuses[0].ContainerImageBuild, "ok ("+shortHead(expected)+")")
-	}
-	// containerLocalStatusOneShot's printf prepends an empty "override" field
-	// (the bootstrap-failed marker is absent on a clean install), so
-	// parseContainerStatusInspectOutput sees status="" and falls through to
-	// "stopped" rather than "running". Pin the actual value to surface any
-	// future change to the parser.
-	if statuses[0].Local != "stopped" {
-		t.Errorf("statuses[0].Local = %q, want %q (parseContainerStatusInspectOutput fall-through)",
-			statuses[0].Local, "stopped")
-	}
-	if statuses[0].Mode != "container" {
-		t.Errorf("statuses[0].Mode = %q, want container", statuses[0].Mode)
-	}
-
-	// Second instance: stale revision → "stale (<short>)".
-	if statuses[1].ContainerImageBuild != "stale (stale)" {
-		t.Errorf("statuses[1].ContainerImageBuild = %q, want %q",
-			statuses[1].ContainerImageBuild, "stale (stale)")
-	}
-}
-
-// TestManagerStatus_containerNotInstalledBuildIsDash covers the
-// formatContainerImageBuild short-circuit for local == "not installed":
-// the build cell renders "-" regardless of the image-revision field.
-func TestManagerStatus_containerNotInstalledBuildIsDash(t *testing.T) {
-	t.Parallel()
-
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			if strings.Contains(cmd, "docker inspect") {
-				return "not installed|||\n", nil
-			}
-			return "", nil
-		},
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
-	h.SetConn(mock)
-
-	m := &Manager{
-		GitHub:      NewGitHubClient(""),
-		GhSrVersion: "1.2.3",
-		Out:         io.Discard,
-	}
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      1,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	statuses, err := m.Status(h, rc)
-	if err != nil {
-		t.Fatalf("Status error: %v", err)
-	}
-	if len(statuses) != 1 {
-		t.Fatalf("statuses = %d, want 1", len(statuses))
-	}
-	if statuses[0].Local != "not installed" {
-		t.Errorf("statuses[0].Local = %q, want not installed", statuses[0].Local)
-	}
-	if statuses[0].ContainerImageBuild != "-" {
-		t.Errorf("statuses[0].ContainerImageBuild = %q, want \"-\" (formatContainerImageBuild short-circuit)",
-			statuses[0].ContainerImageBuild)
 	}
 }
 
@@ -437,75 +191,6 @@ func TestManagerLogs_dispatchesToLogsNative(t *testing.T) {
 	}
 }
 
-// TestManagerLogs_dispatchesToLogsContainer covers Manager.Logs container
-// dispatch. We assert the `docker logs --tail 100 <name>` command is
-// issued for the requested instance.
-func TestManagerLogs_dispatchesToLogsContainer(t *testing.T) {
-	t.Parallel()
-
-	const want = "container log line\n"
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			if strings.Contains(cmd, "docker logs --tail 100") && strings.Contains(cmd, "gh-sr-aw-1") {
-				return want, nil
-			}
-			return "", nil
-		},
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
-	h.SetConn(mock)
-
-	m := newManager("")
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      1,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	got, err := m.Logs(h, rc, "aw-1")
-	if err != nil {
-		t.Fatalf("Logs error: %v", err)
-	}
-	if got != want {
-		t.Errorf("Logs = %q, want %q", got, want)
-	}
-}
-
-// TestManagerLogs_propagatesContainerLogsError covers the error wrapping
-// contract on the container dispatch path. logsContainer wraps the
-// underlying h.Run error with "fetching logs for container <name>: %w".
-func TestManagerLogs_propagatesContainerLogsError(t *testing.T) {
-	t.Parallel()
-
-	sentinel := errors.New("docker daemon unreachable")
-	mock := &testutil.MockExecutor{
-		RunErr: sentinel,
-	}
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "runner@vps"})
-	h.SetConn(mock)
-
-	m := newManager("")
-	rc := config.RunnerConfig{
-		Name:       "aw",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      1,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	_, err := m.Logs(h, rc, "aw-1")
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("Logs error = %v, want sentinel %v", err, sentinel)
-	}
-	if !strings.Contains(err.Error(), "fetching logs for container") {
-		t.Errorf("Logs error must wrap with 'fetching logs for container <name>: %%w', got: %v", err)
-	}
-}
-
 // itoa avoids pulling strconv into this test file for a single use.
 func itoa(n int) string {
 	if n == 0 {
@@ -521,7 +206,7 @@ func itoa(n int) string {
 	return string(b[i:])
 }
 
-// shortHead mirrors formatContainerImageBuild's 8-char prefix.
+// shortHead mirrors formatVersion's 8-char prefix.
 func shortHead(s string) string {
 	if len(s) <= 8 {
 		return s

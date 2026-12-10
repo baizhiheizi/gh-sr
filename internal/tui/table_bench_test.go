@@ -13,22 +13,22 @@ var rowSamples = []struct {
 	widths []int
 }{
 	{
-		cells:  []string{"runner-1", "host1.example", "o/r1", "container", "gh-sr/agentic-runner:2.320.0", "abc123", "running", "online", "self-hosted,linux,x64"},
-		widths: []int{8, 16, 8, 9, 28, 7, 8, 7, 21},
+		cells:  []string{"runner-1", "host1.example", "o/r1", "native", "2.320.0", "running", "online", "self-hosted,linux,x64"},
+		widths: []int{8, 16, 8, 9, 7, 7, 8, 7, 21},
 	},
 	{
-		cells:  []string{"runner-2", "host2.example", "o/r2", "native", "-", "-", "stopped", "offline", "self-hosted,linux,arm64"},
-		widths: []int{8, 16, 8, 7, 1, 1, 8, 8, 22},
+		cells:  []string{"runner-2", "host2.example", "o/r2", "native", "-", "stopped", "offline", "self-hosted,linux,arm64"},
+		widths: []int{8, 16, 8, 7, 1, 8, 8, 22},
 	},
 }
 
-// headerSample mirrors a 9-column header line.
+// headerSample mirrors an 8-column header line.
 var headerSample = struct {
 	headers []string
 	widths  []int
 }{
-	headers: []string{"INSTANCE", "HOST", "REPO", "MODE", "IMAGE", "BUILD", "LOCAL", "GITHUB", "LABELS"},
-	widths:  []int{8, 16, 8, 9, 28, 7, 8, 7, 21},
+	headers: []string{"INSTANCE", "HOST", "REPO", "MODE", "VERSION", "LOCAL", "GITHUB", "LABELS"},
+	widths:  []int{8, 16, 8, 9, 7, 7, 8, 7, 21},
 }
 
 // colorizePassthrough is a no-op colorize for renderRow that mimics the
@@ -74,8 +74,8 @@ var productionRowSample = struct {
 	cells  []string
 	widths []int
 }{
-	cells:  []string{"runner-1", "host1.example", "o/r1", "container", "gh-sr/agentic-runner:2.320.0", "-", "running", "online", "self-hosted,linux,x64"},
-	widths: []int{8, 16, 8, 9, 28, 1, 8, 7, 21},
+	cells:  []string{"runner-1", "host1.example", "o/r1", "native", "2.320.0", "running", "online", "self-hosted,linux,x64"},
+	widths: []int{8, 16, 8, 9, 7, 8, 7, 21},
 }
 
 // BenchmarkRenderHighlightedRowProduction colors the same way the dashboard

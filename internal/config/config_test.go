@@ -1,7 +1,6 @@
 package config
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -265,14 +264,13 @@ func TestEffectiveLabelsForInstance(t *testing.T) {
 		t.Errorf("instance 1 labels: got %v", got)
 	}
 
-	// The aliasing also covers the auto-generated defaults and the agentic
-	// label appended by the agentic profile — every registered label is
-	// addressable per instance.
-	ra := RunnerConfig{Name: "r", Count: 3, Profile: "agentic"}
+	// The aliasing also covers the auto-generated defaults — every
+	// registered label is addressable per instance.
+	ra := RunnerConfig{Name: "r", Count: 3, Labels: []string{"self-hosted", "Linux", "X64", "agentic"}}
 	got := ra.EffectiveLabelsForInstance("linux", "amd64", 2)
 	want := []string{"self-hosted", "Linux", "X64", "agentic", "self-hosted-3", "Linux-3", "X64-3", "agentic-3"}
 	if !equalStrings(got, want) {
-		t.Errorf("agentic instance 2 labels: got %v want %v", got, want)
+		t.Errorf("instance 2 labels: got %v want %v", got, want)
 	}
 
 	// Count <= 1: no aliases — byte-for-byte the historical core set.
@@ -714,80 +712,6 @@ func TestFilterRunners(t *testing.T) {
 	}
 }
 
-// TestValidate_agenticMCPPortsRemoved asserts the deprecated per-instance MCP port
-// fields are now rejected with a migration message (container mode isolates the port).
-func TestValidate_agenticMCPPortsRemoved(t *testing.T) {
-	t.Parallel()
-	base := 9080
-	cases := []struct {
-		name string
-		rc   RunnerConfig
-	}{
-		{"port_base", RunnerConfig{Name: "r", Repo: "o/r", Host: "h", Profile: "agentic", Count: 2, AgenticMCPPortBase: &base}},
-		{"explicit_ports", RunnerConfig{Name: "r", Repo: "o/r", Host: "h", Profile: "agentic", Count: 2, AgenticMCPPorts: []int{9080, 9081}}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{
-				Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-				Runners: []RunnerConfig{tc.rc},
-			}
-			err := cfg.Validate()
-			if err == nil {
-				t.Fatal("expected error: agentic MCP port fields are removed")
-			}
-			if !strings.Contains(err.Error(), "have been removed") {
-				t.Fatalf("expected removal message, got %v", err)
-			}
-		})
-	}
-}
-
-// TestValidate_awfServiceBridgeRequiresAgentic asserts awf_service_bridge is
-// only accepted on agentic runners (the bridge joins services: containers to
-// the AWF awf-net topology network, which only agentic jobs create).
-func TestValidate_awfServiceBridgeRequiresAgentic(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", AWFServiceBridge: true}},
-	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error: awf_service_bridge without profile: agentic")
-	}
-	if !strings.Contains(err.Error(), "awf_service_bridge requires profile: agentic") {
-		t.Fatalf("expected bridge-requires-agentic message, got %v", err)
-	}
-
-	// With the agentic profile the same config validates.
-	cfg.Runners[0].Profile = "agentic"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("awf_service_bridge with profile: agentic should validate, got %v", err)
-	}
-}
-
-// TestValidate_agenticImpliesContainer asserts profile: agentic resolves to container
-// mode (no runner_mode needed) and validates.
-func TestValidate_agenticImpliesContainer(t *testing.T) {
-	t.Parallel()
-	rc := RunnerConfig{Name: "a", Repo: "o/r", Host: "h", Profile: "agentic"}
-	if rc.EffectiveRunnerMode() != RunnerModeContainer {
-		t.Fatalf("agentic should resolve to container mode, got %q", rc.EffectiveRunnerMode())
-	}
-	if !rc.IsContainerMode() {
-		t.Fatal("agentic runner should report container mode")
-	}
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{rc},
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("agentic without runner_mode should validate: %v", err)
-	}
-}
-
 // TestValidate_resourceLimits pins the runners[].cpus / runners[].memory
 // validation (issue #640): docker-accepted numeric shapes pass on container
 // runners; anything else — including shell metacharacters and zero-valued
@@ -810,7 +734,7 @@ func TestValidate_resourceLimits(t *testing.T) {
 		}
 	}
 	container := func(extra ...func(*RunnerConfig)) RunnerConfig {
-		rc := RunnerConfig{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeContainer}
+		rc := RunnerConfig{Name: "r", Repo: "o/r", Host: "h"}
 		for _, f := range extra {
 			f(&rc)
 		}
@@ -834,14 +758,6 @@ func TestValidate_resourceLimits(t *testing.T) {
 	if err := valid(base(container(func(rc *RunnerConfig) { rc.CPUs = "8"; rc.Memory = "12g" }))); err != nil {
 		t.Errorf("cpus+memory should validate: %v", err)
 	}
-	// profile: agentic implies container mode, so the caps are valid there too.
-	if err := valid(base(container(func(rc *RunnerConfig) {
-		rc.RunnerMode = ""
-		rc.Profile = "agentic"
-		rc.CPUs = "8"
-	}))); err != nil {
-		t.Errorf("cpus with profile: agentic should validate (implies container): %v", err)
-	}
 
 	for _, cpus := range []string{"0", "abc", "8; rm -rf /", "4 cores", "-2", "8 "} {
 		err := valid(base(container(func(rc *RunnerConfig) { rc.CPUs = cpus })))
@@ -862,19 +778,14 @@ func TestValidate_resourceLimits(t *testing.T) {
 		}
 	}
 
-	// Native runners reject the fields outright — accepting them would let the
-	// operator believe a cap is active while the native path ignores it.
-	err := valid(base(RunnerConfig{Name: "r", Repo: "o/r", Host: "h", CPUs: "8", Memory: "12g"}))
-	if err == nil || !strings.Contains(err.Error(), "require runner_mode: container") {
-		t.Errorf("cpus/memory on a native runner should be rejected, got %v", err)
+	// Native runners accept the fields: they map to systemd
+	// CPUQuota/MemoryMax on the instance unit.
+	if err := valid(base(RunnerConfig{Name: "r", Repo: "o/r", Host: "h", CPUs: "8", Memory: "12g"})); err != nil {
+		t.Errorf("cpus/memory on a native runner should validate, got %v", err)
 	}
-	err = valid(base(RunnerConfig{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeNative, CPUs: "4"}))
-	if err == nil || !strings.Contains(err.Error(), "require runner_mode: container") {
-		t.Errorf("explicit native + cpus should be rejected, got %v", err)
-	}
-	// Container runner with no caps still validates (the common existing pool).
+	// Runner with no caps still validates (the common existing pool).
 	if err := valid(base(container())); err != nil {
-		t.Errorf("container runner without caps should validate: %v", err)
+		t.Errorf("runner without caps should validate: %v", err)
 	}
 }
 
@@ -892,7 +803,7 @@ func TestAppendJoinedLabelsFromCoreMatchesEffectiveLabelsForInstance(t *testing.
 		{Name: "r", Count: 1}, // explicit count 1
 		{Name: "r", Count: 2}, // defaults + aliases
 		{Name: "r", Count: 3, Labels: []string{"ci", "gpu"}}, // explicit labels + aliases
-		{Name: "r", Count: 2, Profile: "agentic"},            // agentic appended + aliases
+		{Name: "r", Count: 2, Labels: []string{"agentic"}},   // explicit label + aliases
 		{Name: "r", Count: 16},                               // two-digit suffix
 	}
 	for i, rc := range cases {
@@ -904,106 +815,6 @@ func TestAppendJoinedLabelsFromCoreMatchesEffectiveLabelsForInstance(t *testing.
 				t.Errorf("case %d idx %d: AppendJoinedLabelsFromCore = %q, want EffectiveLabelsForInstance join %q", i, idx, got, want)
 			}
 		}
-	}
-}
-
-// TestValidate_agenticNativeRejected asserts profile: agentic + runner_mode: native
-// is rejected (native mode cannot isolate concurrent agentic jobs on one host).
-func TestValidate_agenticNativeRejected(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts: map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{
-			Name: "a", Repo: "o/r", Host: "h", Profile: "agentic", RunnerMode: RunnerModeNative,
-		}},
-	}
-	err := cfg.Validate()
-	if err == nil {
-		t.Fatal("expected error: profile: agentic + runner_mode: native is no longer supported")
-	}
-	if !strings.Contains(err.Error(), "no longer supported with runner_mode: native") {
-		t.Fatalf("expected native-rejection message, got %v", err)
-	}
-}
-
-func TestRunnerConfig_RunnerMode_defaults(t *testing.T) {
-	t.Parallel()
-	rc := RunnerConfig{}
-	if rc.EffectiveRunnerMode() != RunnerModeNative {
-		t.Fatalf("empty runner_mode should default to native, got %q", rc.EffectiveRunnerMode())
-	}
-	if rc.IsContainerMode() {
-		t.Fatal("empty runner_mode should not be container mode")
-	}
-}
-
-func TestRunnerConfig_RunnerMode_container(t *testing.T) {
-	t.Parallel()
-	rc := RunnerConfig{RunnerMode: RunnerModeContainer}
-	if rc.EffectiveRunnerMode() != RunnerModeContainer {
-		t.Fatalf("runner_mode: container should return container, got %q", rc.EffectiveRunnerMode())
-	}
-	if !rc.IsContainerMode() {
-		t.Fatal("IsContainerMode() should return true for container mode")
-	}
-}
-
-func TestValidate_runnerMode_invalid(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", RunnerMode: "docker"}},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for invalid runner_mode")
-	}
-}
-
-func TestValidate_runnerMode_container_nonAgentic_valid(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts: map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{
-			Name:       "r",
-			Repo:       "o/r",
-			Host:       "h",
-			RunnerMode: RunnerModeContainer,
-		}},
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("container mode without profile: agentic should validate: %v", err)
-	}
-}
-
-func TestValidate_runnerMode_container_withAgenticMCPPorts(t *testing.T) {
-	t.Parallel()
-	base := 9080
-	cfg := Config{
-		Hosts: map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{
-			Name: "r", Repo: "o/r", Host: "h",
-			Profile:            "agentic",
-			RunnerMode:         RunnerModeContainer,
-			AgenticMCPPortBase: &base,
-		}},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error: agentic_mcp_port_base not needed with container mode")
-	}
-}
-
-func TestValidate_runnerMode_container_valid(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts: map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{
-			Name: "r", Repo: "o/r", Host: "h", Count: 2,
-			Profile:    "agentic",
-			RunnerMode: RunnerModeContainer,
-		}},
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected error for valid container-mode config: %v", err)
 	}
 }
 
@@ -1080,8 +891,8 @@ func TestValidate_duplicateRunnerInstanceNames(t *testing.T) {
 	cfg := Config{
 		Hosts: map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
 		Runners: []RunnerConfig{
-			{Name: "agentic", Repo: "o/one", Host: "h", RunnerMode: RunnerModeContainer},
-			{Name: "agentic", Repo: "o/two", Host: "h", RunnerMode: RunnerModeContainer},
+			{Name: "agentic", Repo: "o/one", Host: "h"},
+			{Name: "agentic", Repo: "o/two", Host: "h"},
 		},
 	}
 
@@ -1091,306 +902,6 @@ func TestValidate_duplicateRunnerInstanceNames(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), `runner instance "agentic-1" is defined more than once`) {
 		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestValidate_containerRunnerImage_extraApt_ok(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeContainer}},
-		ContainerRunnerImage: ContainerRunnerImageConfig{
-			ExtraAptPackages: []string{"ffmpeg", "  libyaml-0-2  "},
-		},
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func TestValidate_containerRunnerImage_extraApt_invalidName(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h"}},
-		ContainerRunnerImage: ContainerRunnerImageConfig{
-			ExtraAptPackages: []string{"Bad_Package"},
-		},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for invalid package name")
-	}
-}
-
-func TestValidate_containerRunnerImage_extraApt_emptyEntry(t *testing.T) {
-	t.Parallel()
-	cfg := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h"}},
-		ContainerRunnerImage: ContainerRunnerImageConfig{
-			ExtraAptPackages: []string{"curl", "  "},
-		},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error for empty package entry")
-	}
-}
-
-func TestValidate_containerRunnerImage_extraApt_tooMany(t *testing.T) {
-	t.Parallel()
-	pkgs := make([]string, maxContainerRunnerExtraAptPackages+1)
-	for i := range pkgs {
-		pkgs[i] = fmt.Sprintf("p%d", i)
-	}
-	cfg := Config{
-		Hosts:                map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners:              []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h"}},
-		ContainerRunnerImage: ContainerRunnerImageConfig{ExtraAptPackages: pkgs},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error when extra_apt_packages exceeds max")
-	}
-}
-
-func TestValidate_containerRunnerImage_toolcache(t *testing.T) {
-	t.Parallel()
-	valid := ContainerToolcacheEntry{
-		URL: "https://github.com/ruby/ruby-builder/releases/download/ruby-4.0.5/ruby-4.0.5-ubuntu-24.04-x64.tar.gz",
-		Dir: "Ruby/4.0.5/x64",
-	}
-	cases := []struct {
-		name    string
-		entries []ContainerToolcacheEntry
-		wantErr bool
-	}{
-		{"nil list", nil, false},
-		{"valid entry", []ContainerToolcacheEntry{valid}, false},
-		{"nested dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "a/b/c"}}, false},
-		{"valid complete", []ContainerToolcacheEntry{{URL: "https://example.com/r.tar.gz", Dir: "Ruby/4.0.5", Complete: "Ruby/4.0.5/x64.complete"}}, false},
-		{"valid explicit strip 1", []ContainerToolcacheEntry{{URL: "https://example.com/jdk.tar.gz", Dir: "jdk-temurin-17", Strip: 1}}, false},
-		{"valid strip max", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "d", Strip: maxContainerRunnerToolcacheStripComponents}}, false},
-		{"negative strip", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "d", Strip: -1}}, true},
-		{"strip over max", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "d", Strip: maxContainerRunnerToolcacheStripComponents + 1}}, true},
-		{"traversal complete", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby/4.0.5", Complete: "../x64.complete"}}, true},
-		{"absolute complete", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby/4.0.5", Complete: "/Ruby/x64.complete"}}, true},
-		{"reserved dash complete", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby/4.0.5", Complete: "-"}}, true},
-		{"http rejected", []ContainerToolcacheEntry{{URL: "http://example.com/t.tar.gz", Dir: "Ruby/x64"}}, true},
-		{"no scheme", []ContainerToolcacheEntry{{URL: "example.com/t.tar.gz", Dir: "Ruby/x64"}}, true},
-		{"empty url", []ContainerToolcacheEntry{{URL: "  ", Dir: "Ruby/x64"}}, true},
-		{"url without host", []ContainerToolcacheEntry{{URL: "https://", Dir: "Ruby/x64"}}, true},
-		{"url with space", []ContainerToolcacheEntry{{URL: "https://example.com/a b.tar.gz", Dir: "Ruby/x64"}}, true},
-		{"empty dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: ""}}, true},
-		{"absolute dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "/opt/Ruby"}}, true},
-		{"traversal dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "../Ruby"}}, true},
-		{"dot segment dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby/./x64"}}, true},
-		{"trailing slash dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby/x64/"}}, true},
-		{"backslash dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: `Ruby\4.0.5`}}, true},
-		{"space in dir", []ContainerToolcacheEntry{{URL: "https://example.com/t.tar.gz", Dir: "Ruby 4/x64"}}, true},
-		{"duplicate dirs", []ContainerToolcacheEntry{
-			{URL: "https://example.com/a.tar.gz", Dir: "Ruby/x64"},
-			{URL: "https://example.com/b.tar.gz", Dir: "Ruby/x64"},
-		}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{
-				Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-				Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h"}},
-				ContainerRunnerImage: ContainerRunnerImageConfig{
-					Toolcache: tc.entries,
-				},
-			}
-			err := cfg.Validate()
-			if tc.wantErr && err == nil {
-				t.Fatalf("%s: expected error, got nil", tc.name)
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("%s: unexpected error: %v", tc.name, err)
-			}
-		})
-	}
-}
-
-func TestValidate_containerRunnerImage_toolcache_tooMany(t *testing.T) {
-	t.Parallel()
-	entries := make([]ContainerToolcacheEntry, maxContainerRunnerToolcacheEntries+1)
-	for i := range entries {
-		entries[i] = ContainerToolcacheEntry{URL: fmt.Sprintf("https://example.com/t%d.tar.gz", i), Dir: fmt.Sprintf("d%d", i)}
-	}
-	cfg := Config{
-		Hosts:                map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners:              []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h"}},
-		ContainerRunnerImage: ContainerRunnerImageConfig{Toolcache: entries},
-	}
-	if err := cfg.Validate(); err == nil {
-		t.Fatal("expected error when toolcache exceeds max")
-	}
-}
-
-func TestValidate_containerRunnerImage_mtu(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name    string
-		mtu     int
-		wantErr bool
-	}{
-		{"zero auto-detect", 0, false},
-		{"min valid", 576, false},
-		{"typical reduced", 1460, false},
-		{"max valid", 1500, false},
-		{"below min", 575, true},
-		{"above max", 1501, true},
-		{"negative", -1, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{
-				Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-				Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeContainer}},
-				ContainerRunnerImage: ContainerRunnerImageConfig{
-					MTU: tc.mtu,
-				},
-			}
-			err := cfg.Validate()
-			if tc.wantErr && err == nil {
-				t.Fatalf("mtu=%d: expected error, got nil", tc.mtu)
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("mtu=%d: unexpected error: %v", tc.mtu, err)
-			}
-		})
-	}
-}
-
-func TestValidate_containerRunnerImage_baseImage(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name    string
-		ref     string
-		wantErr bool
-	}{
-		{"empty = default fork image", "", false},
-		{"registry with tag", "ghcr.io/falcondev-oss/actions-runner:2.337.0", false},
-		{"bare name with tag", "gh-sr/base:v1", false},
-		{"digest pin", "ghcr.io/falcondev-oss/actions-runner@sha256:" + strings.Repeat("a", 64), false},
-		{"uppercase tag (repo must stay lowercase)", "ghcr.io/foo/base:V1", false},
-		{"uppercase repo path", "ghcr.io/foo/Base:V1", true},
-		{"spaces", "ghcr.io/foo/bar baz", true},
-		{"missing tag colon", "ghcr.io/foo/bar:", true},
-		{"truncated digest", "ghcr.io/foo/bar@sha256:abc", true},
-		{"scheme prefix", "https://ghcr.io/foo/bar", true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := Config{
-				Hosts:                map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-				Runners:              []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeContainer}},
-				ContainerRunnerImage: ContainerRunnerImageConfig{BaseImage: tc.ref},
-			}
-			err := cfg.Validate()
-			if tc.wantErr && err == nil {
-				t.Fatalf("base_image=%q: expected error, got nil", tc.ref)
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("base_image=%q: unexpected error: %v", tc.ref, err)
-			}
-		})
-	}
-}
-
-func TestConfig_ContainerRunnerImageBaseImage(t *testing.T) {
-	t.Parallel()
-	if got := (&Config{ContainerRunnerImage: ContainerRunnerImageConfig{BaseImage: "example.com/base:9"}}).ContainerRunnerImageBaseImage(); got != "example.com/base:9" {
-		t.Fatalf("ContainerRunnerImageBaseImage = %q", got)
-	}
-	if got := (&Config{}).ContainerRunnerImageBaseImage(); got != "" {
-		t.Fatalf("ContainerRunnerImageBaseImage (unset) = %q, want empty", got)
-	}
-	var nilCfg *Config
-	if got := nilCfg.ContainerRunnerImageBaseImage(); got != "" {
-		t.Fatalf("ContainerRunnerImageBaseImage (nil) = %q, want empty", got)
-	}
-}
-
-func TestConfig_ContainerRunnerImageMTU(t *testing.T) {
-	t.Parallel()
-	if got := (&Config{ContainerRunnerImage: ContainerRunnerImageConfig{MTU: 1460}}).ContainerRunnerImageMTU(); got != 1460 {
-		t.Fatalf("ContainerRunnerImageMTU = %d, want 1460", got)
-	}
-	if got := (&Config{}).ContainerRunnerImageMTU(); got != 0 {
-		t.Fatalf("ContainerRunnerImageMTU (unset) = %d, want 0", got)
-	}
-	var nilCfg *Config
-	if got := nilCfg.ContainerRunnerImageMTU(); got != 0 {
-		t.Fatalf("ContainerRunnerImageMTU (nil) = %d, want 0", got)
-	}
-}
-
-func TestConfig_ContainerRunnerImageBootstrapSettings(t *testing.T) {
-	t.Parallel()
-	if got := (&Config{}).ContainerRunnerImageDockerdStartTimeout(); got != defaultContainerDockerdStartTimeout {
-		t.Fatalf("default dockerd timeout = %d, want %d", got, defaultContainerDockerdStartTimeout)
-	}
-	if got := (&Config{ContainerRunnerImage: ContainerRunnerImageConfig{DockerdStartTimeout: 120}}).ContainerRunnerImageDockerdStartTimeout(); got != 120 {
-		t.Fatalf("dockerd timeout = %d, want 120", got)
-	}
-	if got := (&Config{}).ContainerRunnerImageBootstrapMaxRetries(); got != defaultContainerBootstrapMaxRetries {
-		t.Fatalf("default bootstrap retries = %d, want %d", got, defaultContainerBootstrapMaxRetries)
-	}
-	if got := (&Config{ContainerRunnerImage: ContainerRunnerImageConfig{StartStaggerSeconds: 5}}).ContainerRunnerImageStartStaggerSeconds(); got != 5 {
-		t.Fatalf("start stagger = %d, want 5", got)
-	}
-}
-
-func TestConfig_validateContainerRunnerImageBootstrapFields(t *testing.T) {
-	t.Parallel()
-	base := Config{
-		Hosts:   map[string]HostConfig{"h": {Addr: "local", OS: "linux", Arch: "amd64"}},
-		Runners: []RunnerConfig{{Name: "r", Repo: "o/r", Host: "h", RunnerMode: RunnerModeContainer}},
-	}
-	cases := []struct {
-		name string
-		img  ContainerRunnerImageConfig
-		ok   bool
-	}{
-		{"valid defaults", ContainerRunnerImageConfig{}, true},
-		{"valid custom", ContainerRunnerImageConfig{DockerdStartTimeout: 120, BootstrapMaxRetries: 10, StartStaggerSeconds: 5}, true},
-		{"dockerd timeout low", ContainerRunnerImageConfig{DockerdStartTimeout: 29}, false},
-		{"dockerd timeout high", ContainerRunnerImageConfig{DockerdStartTimeout: 301}, false},
-		{"bootstrap retries low", ContainerRunnerImageConfig{BootstrapMaxRetries: 0}, true},
-		{"bootstrap retries high", ContainerRunnerImageConfig{BootstrapMaxRetries: 21}, false},
-		{"stagger high", ContainerRunnerImageConfig{StartStaggerSeconds: 61}, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := base
-			cfg.ContainerRunnerImage = tc.img
-			err := cfg.Validate()
-			if tc.ok && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if !tc.ok && err == nil {
-				t.Fatal("expected validation error")
-			}
-		})
-	}
-}
-
-func TestConfig_ContainerRunnerImageExtraAptPackages_copy(t *testing.T) {
-	t.Parallel()
-	cfg := &Config{
-		ContainerRunnerImage: ContainerRunnerImageConfig{
-			ExtraAptPackages: []string{"a", "b"},
-		},
-	}
-	out := cfg.ContainerRunnerImageExtraAptPackages()
-	out[0] = "z"
-	if cfg.ContainerRunnerImage.ExtraAptPackages[0] != "a" {
-		t.Fatal("ContainerRunnerImageExtraAptPackages should return a copy")
 	}
 }
 
@@ -1457,150 +968,6 @@ func TestRunnerConfig_DisplayTarget(t *testing.T) {
 				t.Errorf("DisplayTarget(): got %q, want %q", got, tc.want)
 			}
 		})
-	}
-}
-
-func TestLoad_cacheEnabledByDefault(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "runners.yml")
-	content := `
-hosts:
-  h1:
-    addr: a@b
-    os: linux
-    arch: amd64
-runners:
-  - name: r1
-    repo: o/r
-    host: h1
-`
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.CacheEnabled() {
-		t.Error("cache should default to enabled after Load")
-	}
-
-	path2 := filepath.Join(dir, "runners-off.yml")
-	off := content + "cache:\n  enabled: false\n"
-	if err := os.WriteFile(path2, []byte(off), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg2, err := Load(path2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg2.CacheEnabled() {
-		t.Error("cache.enabled: false must disable the cache")
-	}
-
-	// Zero-value configs (no Load) stay disabled so tests/ops don't probe hosts
-	// that were never configured for a cache.
-	if (&Config{}).CacheEnabled() {
-		t.Error("zero-value Config must not enable the cache")
-	}
-}
-
-func TestLoad_registryMirrorEnabledByDefault(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "runners.yml")
-	content := `
-hosts:
-  h1:
-    addr: runner@vps
-    os: linux
-    arch: amd64
-runners:
-  - name: r1
-    repo: o/r
-    host: h1
-`
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := Load(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cfg.RegistryMirrorEnabled() {
-		t.Error("registry mirror should default to enabled after Load")
-	}
-
-	path2 := filepath.Join(dir, "runners-off.yml")
-	off := content + "registry_mirror:\n  enabled: false\n"
-	if err := os.WriteFile(path2, []byte(off), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg2, err := Load(path2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg2.RegistryMirrorEnabled() {
-		t.Error("registry_mirror.enabled: false must disable the mirror")
-	}
-
-	if (&Config{}).RegistryMirrorEnabled() {
-		t.Error("zero-value Config must not enable the mirror")
-	}
-}
-
-func TestValidate_cache(t *testing.T) {
-	t.Parallel()
-	valid := CacheConfig{
-		Enabled:          boolPtr(true),
-		Port:             3000,
-		BindAddr:         "172.17.0.1",
-		RetentionDays:    90,
-		MaxSizeBytes:     1024,
-		MaxUsagePercent:  90,
-		Image:            "ghcr.io/falcondev-oss/github-actions-cache-server:v1",
-		ManagementAPIKey: "k",
-		URLOverride:      "http://10.0.0.5:3000/",
-	}
-	if err := validateCache(&valid); err != nil {
-		t.Fatalf("valid cache config rejected: %v", err)
-	}
-
-	cases := []struct {
-		name string
-		mut  func(*CacheConfig)
-		frag string
-	}{
-		{"port_low", func(c *CacheConfig) { c.Port = -1 }, "cache.port"},
-		{"port_high", func(c *CacheConfig) { c.Port = 65536 }, "cache.port"},
-		{"bind_addr", func(c *CacheConfig) { c.BindAddr = "not-an-ip" }, "cache.bind_addr"},
-		{"retention", func(c *CacheConfig) { c.RetentionDays = -5 }, "cache.retention_days"},
-		{"retention_high", func(c *CacheConfig) { c.RetentionDays = 4000 }, "cache.retention_days"},
-		{"max_size", func(c *CacheConfig) { c.MaxSizeBytes = -1 }, "cache.max_size_bytes"},
-		{"max_usage", func(c *CacheConfig) { c.MaxUsagePercent = 101 }, "cache.max_usage_percent"},
-		{"image", func(c *CacheConfig) { c.Image = "https://evil" }, "cache.image"},
-		{"url_override_scheme", func(c *CacheConfig) { c.URLOverride = "ftp://h:3000/" }, "cache.url_override"},
-		{"url_override_host", func(c *CacheConfig) { c.URLOverride = "http://" }, "cache.url_override"},
-		{"key_too_long", func(c *CacheConfig) { c.ManagementAPIKey = strings.Repeat("k", 513) }, "cache.management_api_key"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cfg := valid
-			tc.mut(&cfg)
-			err := validateCache(&cfg)
-			if err == nil || !strings.Contains(err.Error(), tc.frag) {
-				t.Errorf("validateCache() = %v, want error containing %q", err, tc.frag)
-			}
-		})
-	}
-}
-
-func TestResolveEnvRefs_cacheManagementKey(t *testing.T) {
-	t.Setenv("GH_SR_CACHE_KEY", "from-env")
-	cfg := &Config{Cache: CacheConfig{ManagementAPIKey: "env:GH_SR_CACHE_KEY"}}
-	cfg.resolveEnvRefs()
-	if cfg.Cache.ManagementAPIKey != "from-env" {
-		t.Errorf("management_api_key env ref: got %q", cfg.Cache.ManagementAPIKey)
 	}
 }
 

@@ -10,37 +10,6 @@ import (
 	"github.com/an-lee/gh-sr/internal/testutil"
 )
 
-// TestServiceUninstallSkipsContainerRunners mirrors the ServiceInstall container
-// skip — `gh sr service uninstall` is a no-op for container-mode runners
-// because their lifecycle is managed by Docker's restart policy, not by an
-// OS autostart unit.
-func TestServiceUninstallSkipsContainerRunners(t *testing.T) {
-	t.Parallel()
-	installMockConnectHost(t, map[string]host.Executor{
-		"x1": &testutil.MockExecutor{},
-	})
-
-	cfg := &config.Config{
-		Hosts: map[string]config.HostConfig{
-			"x1": {Addr: "local", OS: "linux"},
-		},
-		Runners: []config.RunnerConfig{
-			{Name: "agentic", Host: "x1", Repo: "o/r", Count: 1, RunnerMode: config.RunnerModeContainer},
-		},
-	}
-	var buf bytes.Buffer
-	if err := ServiceUninstall(&buf, cfg, "", "", nil); err != nil {
-		t.Fatal(err)
-	}
-	out := buf.String()
-	if !strings.Contains(out, "runner_mode: container") {
-		t.Fatalf("expected container skip message, got:\n%s", out)
-	}
-	if strings.Contains(out, "Removing autostart") {
-		t.Fatalf("should not attempt removal on container runner, got:\n%s", out)
-	}
-}
-
 // TestServiceUninstall_nativeNoAutostartInstalled exercises the "Detect
 // returns KindNone" path. On a clean host the systemd timer file does not
 // exist; the orchestrator must report "no autostart to remove" instead of

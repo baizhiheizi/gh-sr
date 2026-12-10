@@ -11,16 +11,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/an-lee/gh-sr/internal/agentic"
-	"github.com/an-lee/gh-sr/internal/cache"
 	"github.com/an-lee/gh-sr/internal/config"
-	"github.com/an-lee/gh-sr/internal/dockerutil"
 	"github.com/an-lee/gh-sr/internal/fanout"
 	"github.com/an-lee/gh-sr/internal/host"
-	"github.com/an-lee/gh-sr/internal/hostshell"
-	"github.com/an-lee/gh-sr/internal/registry"
 	"github.com/an-lee/gh-sr/internal/runner"
-	"github.com/an-lee/gh-sr/internal/sharedcache"
 )
 
 const (
@@ -53,22 +47,19 @@ func ExitCode(res Result, strict bool) int {
 // session.Session.DoctorInput is the production assembler — instead of
 // re-listing ten positional parameters per call site.
 type RunInput struct {
-	ConfigPath     string
-	EnvPath        string
-	Config         *config.Config
-	ConfigErr      error
-	GitHub         *runner.GitHubClient
-	FilterHost     string
-	FilterRepo     string
-	Strict         bool
-	CheckLockfiles bool
+	ConfigPath string
+	EnvPath    string
+	Config     *config.Config
+	ConfigErr  error
+	GitHub     *runner.GitHubClient
+	FilterHost string
+	FilterRepo string
+	Strict     bool
 }
 
 // Run prints diagnostics to w. Config and ConfigErr come from config.LoadFromPath
 // (or session.Load) after BootstrapEnv. If Config is nil (load error), GitHub and
 // host checks are skipped after the configuration section.
-// CheckLockfiles additionally scans compiled gh-aw workflows (*.lock.yml) in the
-// scoped repos for retired sudo/iptables-era artifacts (GitHub API reads).
 func Run(w io.Writer, in RunInput) Result {
 	var r Result
 
@@ -151,21 +142,8 @@ func Run(w io.Writer, in RunInput) Result {
 		printAPIFailures(w, &r, orgResults)
 	}
 
-	if in.CheckLockfiles {
-		fmt.Fprintln(w, "\n=== Compiled agentic workflows (--check-lockfiles) ===")
-		if in.GitHub == nil {
-			r.warnf(w, "lockfiles", "skipped: no GitHub token (run `gh auth login`)")
-		} else {
-			repos := uniqueStringsBy(runners, func(rc config.RunnerConfig) string { return rc.Repo })
-			checkLockWorkflows(w, in.GitHub, repos, &r)
-		}
-	}
-
 	fmt.Fprintln(w, "\n=== Hosts ===")
 	hostOrder := uniqueStringsBy(runners, func(rc config.RunnerConfig) string { return rc.Host })
-	cacheSet := cache.SettingsFromConfig(in.Config)
-	cacheEnabled := cacheSet != nil
-	mirrorSet := registry.SettingsFromConfig(in.Config)
 
 	type hostResult struct {
 		buf bytes.Buffer
@@ -190,10 +168,7 @@ func Run(w io.Writer, in RunInput) Result {
 
 		defer h.Close()
 		printLine(&hr.buf, sevOK, hostName, fmt.Sprintf("connected (%s)", addrSummary(hcfg.Addr)))
-		runHostChecks(&hr.buf, hostName, h, runners, &hr.r, cacheSet, cacheEnabled, mirrorSet, containerExtras{
-			NPMRegistry:  in.Config.NPMRegistry,
-			SharedCaches: sharedcache.Enabled(in.Config.SharedCaches),
-		})
+		runHostChecks(&hr.buf, hostName, h, runners, in.Config, &hr.r)
 		return hr
 	})
 
@@ -352,9 +327,7 @@ func printAPIFailures(w io.Writer, r *Result, results []apiResult) {
 }
 
 // installTargetsForHost lists (instanceName, runnerConfigName) pairs for
-// runners on hostName that satisfy predicate. The predicate is the single
-// place the caller expresses mode/profile policy (native vs container vs
-// container+agentic vs any future bucket).
+// runners on hostName that satisfy predicate.
 func installTargetsForHost(runners []config.RunnerConfig, hostName string, predicate func(*config.RunnerConfig) bool) [][2]string {
 	var out [][2]string
 	for i := range runners {
@@ -380,141 +353,75 @@ func runnersForHost(runners []config.RunnerConfig, hostName string) []config.Run
 	return out
 }
 
-func hasNativeModeRunners(runners []config.RunnerConfig) bool {
-	for _, rc := range runners {
-		if !rc.IsContainerMode() {
-			return true
-		}
-	}
-	return false
-}
-
-func hasContainerModeRunners(runners []config.RunnerConfig) bool {
-	for _, rc := range runners {
-		if rc.IsContainerMode() {
-			return true
-		}
-	}
-	return false
-}
-
-// firstContainerInstance returns the name of the first instance belonging to a
-// container-mode runner in the supplied slice, or "" if none are configured.
-func firstContainerInstance(runners []config.RunnerConfig) string {
-	for i := range runners {
-		if runners[i].IsContainerMode() && len(runners[i].InstanceNames()) > 0 {
-			return runners[i].InstanceNames()[0]
-		}
-	}
-	return ""
-}
-
-// runnerContainerHasEnv checks whether the specified runner container carries
-// an environment variable starting with the given key (e.g. "GH_SR_NPM_REGISTRY").
-func runnerContainerHasEnv(h *host.Host, cname, key string) (bool, error) {
-	out, err := h.Run(fmt.Sprintf(
-		"docker inspect --format='{{range .Config.Env}}{{println .}}{{end}}' %s 2>/dev/null | grep -c '^%s=' || true",
-		runner.QuoteContainerName(cname), key))
-	if err != nil {
-		return false, err
-	}
-	return strings.TrimSpace(out) != "0", nil
-}
-
-// runHostChecks runs native and/or container doctor checks for hostName using the
-// already-filtered runners slice (respects --host / --repo filters). cacheSet is
-// the effective per-host cache configuration (nil = disabled); cacheEnabled is
-// passed through so agentic container probes include the cache-env check only
-func runHostChecks(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result, cacheSet *cache.Settings, cacheEnabled bool, mirrorSet *registry.Settings, extras containerExtras) {
+// runHostChecks runs the native doctor checks for hostName using the
+// already-filtered runners slice (respects --host / --repo filters).
+func runHostChecks(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, cfg *config.Config, r *Result) {
 	hostRunners := runnersForHost(runners, hostName)
-	// One docker0 gateway resolve shared by every check that needs it this
-	// pass (runner-facing URLs, bind reporting) — each previously paid its
-	// own SSH round-trip.
-	gw := dockerutil.NewGatewayOnce(h)
 	if h.OS == "linux" {
 		checkHostDNS(w, hostName, h, r)
 	}
-	if hasNativeModeRunners(hostRunners) {
-		checkNative(w, hostName, h, r)
-		checkNativeRunnerInstall(w, hostName, h, runners, r)
-		if h.OS == "linux" {
-			checkLinuxSudo(w, hostName, h, r)
-		}
+	checkNative(w, hostName, h, r)
+	checkNativeRunnerInstall(w, hostName, h, runners, r)
+	if h.OS == "linux" {
+		checkLinuxSudo(w, hostName, h, r)
 	}
-	if hasContainerModeRunners(hostRunners) {
-		checkContainerHostPrereqs(w, hostName, h, r)
-		if h.OS == "linux" {
-			checkContainerRunnerInstall(w, hostName, h, runners, r)
-			if hasContainerAgenticRunners(hostRunners) {
-				checkContainerAgenticInnerHygiene(w, hostName, h, runners, r, cacheEnabled)
-			}
-			checkCacheReachability(w, hostName, h, hostRunners, cacheSet, gw, r)
-			checkRegistryMirror(w, hostName, h, hostRunners, mirrorSet, gw, r)
-			checkContainerExtras(w, hostName, h, hostRunners, extras, r)
-		}
-	}
+	checkCapacity(w, hostName, h, hostRunners, cfg, r)
 	if h.OS == "linux" || h.OS == "darwin" || h.OS == "windows" {
 		checkOrphanRunners(w, hostName, h, runners, r)
 	}
 	checkRunnerDiskUsage(w, hostName, h, runners, r)
 }
 
-// containerExtras carries the container-create-time options doctor cannot
-// derive from the cache/registry settings: the npm registry override and the
-// enabled shared-cache rows (runners.yml npm_registry / shared_caches). The
-// rows come from the sharedcache table, so the mount expectations checked
-// below are derived from the same definition the container module mounts
-// from.
-type containerExtras struct {
-	NPMRegistry  string
-	SharedCaches []sharedcache.Cache
-}
-
-// checkContainerExtras verifies the first container-mode runner on the host
-// actually carries the npm-registry env and the shared-cache volume mounts.
-// Both are baked at `docker create`, so containers created before the option
-// was enabled silently keep the old behavior (no mirror, private cold caches)
-// until recreated — the same drift class probeRegistryFromRunner guards
-// against for GH_SR_REGISTRY_MIRROR.
-func checkContainerExtras(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, extras containerExtras, r *Result) {
-	if len(extras.SharedCaches) == 0 && extras.NPMRegistry == "" {
-		return
+// checkCapacity reports the host's slot posture: summed runner counts
+// against the probed core count. It warns only on gross oversubscription
+// (>2 slots per core) — jobs often block on I/O or network, so 1:1 is not a
+// requirement — and otherwise records the posture as an OK row so a future
+// overload investigation starts from the numbers.
+func checkCapacity(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, cfg *config.Config, r *Result) {
+	slots := 0
+	for _, rc := range hostRunners {
+		cnt := rc.Count
+		if cnt < 1 {
+			cnt = 1
+		}
+		slots += cnt
 	}
-	inst := firstContainerInstance(hostRunners)
-	if inst == "" {
-		return
-	}
-	cname := runner.ContainerDockerName(inst)
-
-	var problems []string
-	if extras.NPMRegistry != "" {
-		if hasEnv, err := runnerContainerHasEnv(h, cname, "GH_SR_NPM_REGISTRY"); err == nil && !hasEnv {
-			problems = append(problems, fmt.Sprintf("no GH_SR_NPM_REGISTRY env (npm_registry set); npm keeps using registry.npmjs.org"))
+	budget := ""
+	if cfg != nil {
+		capCfg := cfg.Hosts[hostName].Capacity
+		if capCfg.MaxSlots > 0 {
+			budget = fmt.Sprintf(", max_slots=%d", capCfg.MaxSlots)
+		}
+		if capCfg.CPUBudgetPercent > 0 {
+			budget += fmt.Sprintf(", cpu_budget=%d%%", capCfg.CPUBudgetPercent)
 		}
 	}
-	var wantMounts []string
-	for _, c := range extras.SharedCaches {
-		wantMounts = append(wantMounts, c.Volume+" "+c.Mount)
-	}
-	if len(wantMounts) > 0 {
-		mountOut, err := h.Run(fmt.Sprintf(
-			"docker inspect --format='{{range .Mounts}}{{println .Name .Destination}}{{end}}' %s 2>/dev/null",
-			runner.QuoteContainerName(cname)))
-		if err == nil {
-			for _, want := range wantMounts {
-				if !strings.Contains(mountOut, want) {
-					problems = append(problems, fmt.Sprintf("missing shared volume %s", want))
-				}
-			}
-		}
-	}
-	if len(problems) == 0 {
-		printLine(w, sevOK, hostName, "extras: npm registry + shared caches wired into runner containers")
+	if h.OS != "linux" {
+		printLine(w, sevOK, hostName, fmt.Sprintf("capacity: %d slot(s)%s", slots, budget))
 		return
 	}
-	for _, p := range problems {
-		r.warnf(w, hostName, "extras: runner container %s predates the config (%s); recreate with: gh sr rebuild %s", cname, p, inst)
+	out, err := h.Run(`nproc 2>/dev/null; awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null`)
+	if err != nil {
+		printLine(w, sevOK, hostName, fmt.Sprintf("capacity: %d slot(s)%s (host size probe failed)", slots, budget))
+		return
 	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	cores, cerr := strconv.Atoi(strings.TrimSpace(lines[0]))
+	if cerr != nil || cores < 1 {
+		printLine(w, sevOK, hostName, fmt.Sprintf("capacity: %d slot(s)%s", slots, budget))
+		return
+	}
+	memGiB := 0.0
+	if len(lines) > 1 {
+		if kb, perr := strconv.ParseFloat(strings.TrimSpace(lines[1]), 64); perr == nil {
+			memGiB = kb / 1024 / 1024
+		}
+	}
+	if slots > 2*cores {
+		r.warnf(w, hostName, "capacity: %d slot(s) on a %d-core host is grossly oversubscribed (>2 slots/core); jobs will contend for CPU and memory — reduce count values or split projects across hosts", slots, cores)
+		return
+	}
+	printLine(w, sevOK, hostName, fmt.Sprintf("capacity: %d slot(s) on %d core(s), %.0f GiB RAM%s", slots, cores, memGiB, budget))
 }
 
 // checkHostDNS probes host-side resolution of api.github.com on a Linux host.
@@ -546,7 +453,7 @@ func checkHostDNS(w io.Writer, hostName string, h *host.Host, r *Result) {
 }
 
 func checkNativeRunnerInstall(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result) {
-	for _, pair := range installTargetsForHost(runners, hostName, func(rc *config.RunnerConfig) bool { return !rc.IsContainerMode() }) {
+	for _, pair := range installTargetsForHost(runners, hostName, func(rc *config.RunnerConfig) bool { return true }) {
 		inst, runnerName := pair[0], pair[1]
 		dir := h.RunnerDir(inst)
 		ok, err := runner.NativeRunnerConfigPresent(h, inst)
@@ -665,422 +572,6 @@ func uidErrDetail(out string) string {
 	return detail
 }
 
-// hasContainerAgenticRunners returns true if any runner uses agentic profile in container mode.
-func hasContainerAgenticRunners(runners []config.RunnerConfig) bool {
-	for _, rc := range runners {
-		if rc.IsAgentic() && rc.IsContainerMode() {
-			return true
-		}
-	}
-	return false
-}
-
-// printAgenticFailures renders a slice of agentic failures against the doctor
-// output, classifying each by severity and emitting remediation lines + doc-ref.
-// defaultSev governs the severity for any failure whose Severity is neither
-// SeverityError nor SeverityWarning (call sites use it to bias toward
-// fail-by-default for host-prereqs vs. warn-by-default for inner-hygiene).
-// Each failure increments either r.Fail or r.Warn as it is rendered.
-func printAgenticFailures(w io.Writer, hostName string, r *Result, defaultSev, prefix string, failures []agentic.PrereqFailure) {
-	for _, f := range failures {
-		sev := defaultSev
-		switch f.Severity {
-		case agentic.SeverityError:
-			sev = sevFail
-		case agentic.SeverityWarning:
-			sev = sevWarn
-		}
-		r.sevf(w, sev, hostName, "%s", prefix+f.Message)
-		if f.Remediation != "" {
-			for line := range strings.SplitSeq(f.Remediation, "\n") {
-				fmt.Fprintf(w, "       %s\n", line)
-			}
-		}
-		if f.DocRef != "" {
-			fmt.Fprintf(w, "       See: %s\n", f.DocRef)
-		}
-	}
-}
-
-// checkContainerHostPrereqs checks host requirements for runner_mode: container (DinD).
-// The inner dockerd, dnsmasq, and iptables live inside the runner image; only the
-// outer Docker daemon and --privileged support are checked here.
-func checkContainerHostPrereqs(w io.Writer, hostName string, h *host.Host, r *Result) {
-	failures := agentic.ValidateContainerPrereqs(h)
-
-	if len(failures) == 0 {
-		printLine(w, sevOK, hostName, "container: host Docker available and --privileged supported")
-		return
-	}
-
-	printAgenticFailures(w, hostName, r, sevFail, "container: ", failures)
-}
-
-// checkContainerRunnerInstall verifies each DinD runner container exists on the host,
-// is running (warn otherwise), inner dockerd responds, and .runner is present inside the image path.
-func checkContainerRunnerInstall(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result) {
-	targets := installTargetsForHost(runners, hostName, func(rc *config.RunnerConfig) bool { return rc.IsContainerMode() })
-	if len(targets) == 0 {
-		return
-	}
-	instances := make([]string, 0, len(targets))
-	for _, pair := range targets {
-		instances = append(instances, pair[0])
-	}
-	// One batched probe for the whole host. The per-instance chain this
-	// replaces (state-dir resolve + marker test + docker inspect + docker
-	// exec) cost four SSH round-trips per instance, so a 12-container host
-	// spent ~48 of them on this single check.
-	probes, err := runner.ProbeContainersBatch(h, instances)
-	if err != nil {
-		r.failf(w, hostName, "container: probe failed: %v", err)
-		return
-	}
-	for _, pair := range targets {
-		inst, runnerName := pair[0], pair[1]
-		cname := runner.ContainerDockerName(inst)
-
-		probe, reported := probes[inst]
-		if !reported {
-			// The batched probe prints one line per instance, so a missing
-			// line means the remote script was cut short — report that
-			// instead of claiming the container is gone.
-			r.warnf(w, hostName, "container: instance %s (%s) — no probe result returned; re-run: gh sr doctor %s", inst, runnerName, hostName)
-			continue
-		}
-
-		if probe.BootstrapFailed {
-			r.failf(w, hostName, "container: instance %s (%s) — bootstrap failed (inner dockerd did not start after repeated attempts); fix the host then run: gh sr up %s (or gh sr rebuild %s)", inst, runnerName, runnerName, runnerName)
-			continue
-		}
-
-		if probe.State == "missing" || probe.State == "" {
-			r.failf(w, hostName, "container: instance %s (%s) — Docker container %s not found; run: gh sr setup %s", inst, runnerName, cname, runnerName)
-			continue
-		}
-		if !runner.IsContainerAcceptingJobs(probe.State) {
-			r.warnf(w, hostName, "container: instance %s (%s) — %s state is %q (expected running); run: gh sr up %s", inst, runnerName, cname, probe.State, runnerName)
-			continue
-		}
-
-		if !probe.InnerDockerdOK {
-			r.warnf(w, hostName, "container: instance %s — inner dockerd not responding inside %s", inst, cname)
-		} else {
-			printLine(w, sevOK, hostName, fmt.Sprintf("container: instance %s — inner dockerd healthy (%s)", inst, cname))
-		}
-
-		if !probe.Registered {
-			// "run: gh sr setup" alone does not fix this. The registration
-			// token is baked in at `docker create` (one-time use, ~1h TTL), and
-			// EnsureSetup skips any runner whose container already exists — so
-			// for a container that exists but never registered (typically after
-			// a host DNS outage left it crash-looping on config.sh), setup
-			// reports "already set up" and restarts the same stale token.
-			// Tearing the instance down first forces a fresh token.
-			r.failf(w, hostName, "container: instance %s — actions runner not configured inside %s (missing .runner); run: gh sr down %s && gh sr setup %s (the registration token is baked in at container create and is single-use, so the container must be recreated)", inst, cname, runnerName, runnerName)
-			continue
-		}
-		printLine(w, sevOK, hostName, fmt.Sprintf("container: instance %s — registered (.runner present in %s)", inst, cname))
-	}
-}
-
-// checkContainerAgenticInnerHygiene runs agentic hygiene and inner-Docker prereq
-// checks against the inner Docker in each running DinD agentic runner.
-func checkContainerAgenticInnerHygiene(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result, cacheEnabled bool) {
-	targets := installTargetsForHost(runners, hostName, func(rc *config.RunnerConfig) bool { return rc.IsAgentic() })
-	if len(targets) == 0 {
-		return
-	}
-	// Host egress MTU is host-level; detect once and reuse for every instance's MTU check.
-	hostEgressMTU := runner.DetectHostEgressMTU(h)
-
-	// One batched probe for the whole host. The per-instance chain this
-	// replaces (state inspect + 2 hygiene probes + agentic fanout) cost four
-	// SSH round-trips per instance, so an 8-agentic-container host spent ~32
-	// of them on this single check.
-	batch := make([]agentic.AgenticInnerTarget, len(targets))
-	for i, pair := range targets {
-		batch[i] = agentic.AgenticInnerTarget{Instance: pair[0], RunnerName: pair[1]}
-	}
-	probes, err := agentic.ValidateAgenticInnerBatch(h, batch, hostEgressMTU, cacheEnabled)
-	if err != nil {
-		r.failf(w, hostName, "container(agent): probe failed: %v", err)
-		return
-	}
-	for i, pair := range targets {
-		inst, runnerName := pair[0], pair[1]
-		cname := runner.ContainerDockerName(inst)
-
-		probe := probes[i]
-		if !probe.Reported {
-			// The batched probe prints one section per instance, so a missing
-			// section means the remote script was cut short (or the instance
-			// name was rejected before probing) — report that instead of
-			// claiming the container is clean.
-			r.warnf(w, hostName, "container(agent): instance %s (%s) — no probe result returned; re-run: gh sr doctor %s", inst, runnerName, hostName)
-			continue
-		}
-
-		// Stricter than IsContainerAcceptingJobs: the inner agentic probes
-		// need a fully-running container, not a transient "restarting"
-		// state, so we require exactly "running".
-		if probe.State != "running" {
-			continue
-		}
-
-		if len(probe.Failures) == 0 {
-			printLine(w, sevOK, hostName, fmt.Sprintf("container(agent): inner Docker clean, host-gateway alias resolvable, node/npm + zstd on PATH, socket user ok%s (%s)", cacheGateSummary(cacheEnabled), cname))
-			continue
-		}
-		printAgenticFailures(w, hostName, r, sevWarn, "container(agent): ", probe.Failures)
-	}
-}
-
-func cacheGateSummary(cacheEnabled bool) string {
-	if cacheEnabled {
-		return ", cache URL wired"
-	}
-	return ""
-}
-
-// checkCacheReachability verifies the per-host local cache server is deployed,
-// healthy from the host, and — probed from inside a container-mode runner —
-// actually reachable where it matters. Skipped entirely when the cache is
-// disabled (runners then use GitHub's cache service).
-func checkCacheReachability(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, gw *dockerutil.GatewayOnce, r *Result) {
-	if s == nil {
-		return
-	}
-	info, err := cache.Inspect(h, *s)
-	if err != nil {
-		r.warnf(w, hostName, "cache: inspect failed: %v", err)
-		return
-	}
-	if info.State == "" {
-		r.warnf(w, hostName, "cache: enabled but not deployed; run: gh sr cache deploy")
-		return
-	}
-	if !info.Healthy {
-		url := info.URL
-		if url == "" {
-			url = "(no container-reachable URL resolved)"
-		}
-		r.failf(w, hostName, "cache: server not healthy at %s; check the gh-sr-cache container logs: docker logs %s", url, cache.ContainerName)
-		return
-	}
-	printLine(w, sevOK, hostName, fmt.Sprintf("cache: healthy at %s (storage %s)", info.URL, info.StoragePath))
-	probeCacheFromRunner(w, hostName, h, hostRunners, s, gw, r)
-
-	// A 0.0.0.0 bind means the cache API answers on every host interface.
-	if gw.EffectiveBind(s.BindAddr) == "0.0.0.0" {
-		r.warnf(w, hostName, "cache: bound to 0.0.0.0 — the cache API is reachable from your LAN; set cache.bind_addr (e.g. the docker0 gateway IP) in runners.yml")
-	}
-}
-
-func probeFailed(out string) bool {
-	return strings.Contains(out, "PROBE_FAIL")
-}
-
-func http200ProbeFailed(out string) bool {
-	return strings.Contains(out, "PROBE_FAIL") || out != "200"
-}
-
-// probeFromRunnerContainer executes a shell probe inside a runner container via
-// docker exec, checks for execution errors and probe failure conditions, and records
-// the diagnostic outcome into the Result collector.
-func probeFromRunnerContainer(
-	w io.Writer,
-	hostName string,
-	h *host.Host,
-	cname string,
-	label string,
-	script string,
-	isFailed func(out string) bool,
-	failSev string,
-	failMsg func() string,
-	okMsg string,
-	r *Result,
-) {
-	out, err := h.Run(fmt.Sprintf(
-		"docker exec %s sh -c %s 2>/dev/null",
-		runner.QuoteContainerName(cname), hostshell.PosixSingleQuote(script)))
-	switch {
-	case err != nil:
-		r.warnf(w, hostName, "%s: could not probe from runner container %s: %v", label, cname, err)
-	case isFailed(strings.TrimSpace(out)):
-		r.sevf(w, failSev, hostName, "%s", failMsg())
-	default:
-		printLine(w, sevOK, hostName, okMsg)
-	}
-}
-
-// probeCacheFromRunner curls the cache health endpoint from inside the first
-// container-mode runner instance on the host. The host reaches the published
-// port through the loopback path even when the runner path is blocked — a
-// host INPUT firewall with a default-deny policy (ufw et al) silently
-// blackholes container→host-port traffic — which is exactly the failure mode
-// that times out every upload-artifact and actions/cache step while the
-// host-side check stays green. The inner command echoes PROBE_FAIL instead of
-// failing so "curl cannot connect" is distinguishable from "container not
-// running" (the latter is already reported by the runner checks and only
-// warns here).
-func probeCacheFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *cache.Settings, gw *dockerutil.GatewayOnce, r *Result) {
-	inst := firstContainerInstance(hostRunners)
-	if inst == "" {
-		return
-	}
-	url := s.RunnerURLWithGateway(gw)
-	if url == "" {
-		return
-	}
-	cname := runner.ContainerDockerName(inst)
-	// RunnerURL is a prefix and keeps its trailing slash, so the probe must
-	// trim it before appending "/health": concatenating the two yields
-	// "//health", which the cache server never answers — curl burns its full
-	// -m budget and the check reports the host INPUT firewall as the cause of
-	// a URL that is in fact reachable. The inner script is quoted once, as a
-	// whole: quoting the URL separately nests single quotes inside the
-	// already-quoted `sh -c` payload and silently rewrites the request.
-	script := fmt.Sprintf("curl -fsS -m 5 %s/health || echo PROBE_FAIL", strings.TrimSuffix(url, "/"))
-	probeFromRunnerContainer(w, hostName, h, cname, "cache", script, probeFailed, sevFail, func() string {
-		bind := gw.EffectiveBind(s.BindAddr)
-		return fmt.Sprintf(
-			"cache: not reachable from runner container %s at %s (host-side health is fine — the host INPUT firewall is blocking container traffic); allow it with: sudo ufw allow in on docker0 to %s port %d proto tcp comment 'allow-docker-cache' (or the equivalent nftables/iptables rule), then run: gh sr cache deploy && gh sr rebuild %s",
-			cname, url, bind, s.EffectivePort(), inst)
-	}, fmt.Sprintf("cache: reachable from runner container %s at %s", cname, url), r)
-}
-
-// checkRegistryMirror verifies every per-host Docker registry pull-through
-// mirror is deployed and healthy from the host, that the first (Docker Hub)
-// mirror is reachable from a container-mode runner and wired into the runner
-// container's env (the inner dockerd only picks up registry-mirrors from
-// daemon.json written at container start), and that prefetch-target mirrors
-// are reachable from runners too. Skipped entirely when the mirror section is
-// disabled (runners pull from Docker Hub directly).
-func checkRegistryMirror(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, gw *dockerutil.GatewayOnce, r *Result) {
-	if s == nil {
-		return
-	}
-	mirrors, err := registry.InspectWithGateway(h, *s, gw)
-	if err != nil {
-		r.warnf(w, hostName, "registry: inspect failed: %v", err)
-		return
-	}
-	for i, m := range mirrors {
-		// Single-mirror configs keep the historical "registry:" prefix;
-		// multi-mirror output names each mirror.
-		label := "registry"
-		if len(mirrors) > 1 {
-			label = "registry[" + m.Name + "]"
-		}
-		if m.Info.State == "" {
-			r.warnf(w, hostName, "%s: enabled but not deployed; run: gh sr registry deploy", label)
-			continue
-		}
-		if !m.Info.Healthy {
-			url := m.Info.URL
-			if url == "" {
-				url = "(no container-reachable URL resolved)"
-			}
-			r.failf(w, hostName, "%s: mirror not healthy at %s; check the mirror container logs: docker logs %s", label, url, m.Container)
-			continue
-		}
-		printLine(w, sevOK, hostName, fmt.Sprintf("%s: mirror healthy at %s (storage %s)", label, m.Info.URL, m.Info.StoragePath))
-		if i > 0 {
-			// Non-first mirrors have no daemon.json wiring; a runner-side
-			// reachability probe is all doctor can verify.
-			probeMirrorURLFromRunner(w, hostName, h, hostRunners, m.Info.URL, label, r)
-		}
-	}
-	probeRegistryFromRunner(w, hostName, h, hostRunners, s, gw, r)
-	checkOrphanMirrors(w, hostName, h, s, r)
-
-	// A 0.0.0.0 bind means the mirror answers on every host interface.
-	if gw.EffectiveBind(s.BindAddr) == "0.0.0.0" {
-		r.warnf(w, hostName, "registry: bound to 0.0.0.0 — the mirror is reachable from your LAN; set registry_mirror.bind_addr (e.g. the docker0 gateway IP) in runners.yml")
-	}
-}
-
-// checkOrphanMirrors flags gh-sr-registry* containers on the host that the
-// current registry_mirror.mirrors list no longer configures (an entry that was
-// renamed or deleted). Both Ensure and `gh sr registry remove` iterate only
-// the configured list, so an orphan keeps serving pulls nobody asked for and
-// keeps its storage dir on disk, and neither gh sr disk usage nor
-// `gh sr registry remove --purge-data` can reach it.
-func checkOrphanMirrors(w io.Writer, hostName string, h *host.Host, s *registry.Settings, r *Result) {
-	configured := make(map[string]struct{})
-	for _, n := range s.ContainerNames() {
-		configured[n] = struct{}{}
-	}
-	out, err := h.Run("docker ps -a --format '{{.Names}}' 2>/dev/null || true")
-	if err != nil {
-		return // Best-effort: never turn an unreadable container list into a FAIL.
-	}
-	var orphans []string
-	for line := range strings.SplitSeq(out, "\n") {
-		name := strings.TrimSpace(line)
-		if name != registry.ContainerName && !strings.HasPrefix(name, registry.ContainerNamePrefix) {
-			continue
-		}
-		if _, ok := configured[name]; !ok {
-			orphans = append(orphans, name)
-		}
-	}
-	sort.Strings(orphans)
-	for _, name := range orphans {
-		r.warnf(w, hostName, "registry: %s runs on this host but is not in registry_mirror.mirrors; remove it with: docker rm -f %s (its storage dir keeps occupying disk)", name, name)
-	}
-}
-
-// probeRegistryFromRunner curls the mirror's /v2/ endpoint from inside the
-// first container-mode runner on the host (same host-INPUT firewall failure
-// mode probeCacheFromRunner guards against) and verifies the runner container
-// actually carries GH_SR_REGISTRY_MIRROR — the env is baked at docker create,
-// so containers created before the mirror was enabled keep pulling from
-// Docker Hub until recreated.
-func probeRegistryFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, s *registry.Settings, gw *dockerutil.GatewayOnce, r *Result) {
-	inst := firstContainerInstance(hostRunners)
-	if inst == "" {
-		return
-	}
-	url := s.RunnerURLWithGateway(gw)
-	if url == "" {
-		return
-	}
-	cname := runner.ContainerDockerName(inst)
-	if hasEnv, err := runnerContainerHasEnv(h, cname, "GH_SR_REGISTRY_MIRROR"); err == nil && !hasEnv {
-		r.warnf(w, hostName, "registry: runner container %s predates the mirror (no GH_SR_REGISTRY_MIRROR env); recreate with: gh sr rebuild %s", cname, inst)
-		return
-	}
-	script := fmt.Sprintf("curl -fsS -m 5 -o /dev/null -w %%{http_code} %s/v2/ || echo PROBE_FAIL", strings.TrimSuffix(url, "/"))
-	probeFromRunnerContainer(w, hostName, h, cname, "registry", script, http200ProbeFailed, sevFail, func() string {
-		bind := gw.EffectiveBind(s.BindAddr)
-		return fmt.Sprintf(
-			"registry: not reachable from runner container %s at %s (host-side health is fine — the host INPUT firewall is blocking container traffic); allow it with: sudo ufw allow in on docker0 to %s port %d proto tcp comment 'allow-docker-registry-mirror' (or the equivalent nftables/iptables rule)",
-			cname, url, bind, s.EffectivePort())
-	}, fmt.Sprintf("registry: reachable from runner container %s at %s", cname, url), r)
-}
-
-// probeMirrorURLFromRunner curls one mirror's /v2/ endpoint from inside the
-// first container-mode runner on the host. Used for the prefetch-only mirrors
-// (index > 0): they have no daemon.json wiring to verify, but `gh sr images
-// sync` still pulls through them from the host and a blocked INPUT chain is
-// worth surfacing.
-func probeMirrorURLFromRunner(w io.Writer, hostName string, h *host.Host, hostRunners []config.RunnerConfig, url, label string, r *Result) {
-	if url == "" {
-		return
-	}
-	inst := firstContainerInstance(hostRunners)
-	if inst == "" {
-		return
-	}
-	cname := runner.ContainerDockerName(inst)
-	script := fmt.Sprintf("curl -fsS -m 5 -o /dev/null -w %%{http_code} %s/v2/ || echo PROBE_FAIL", strings.TrimSuffix(url, "/"))
-	probeFromRunnerContainer(w, hostName, h, cname, label, script, http200ProbeFailed, sevWarn, func() string {
-		return fmt.Sprintf("%s: not reachable from runner container %s at %s (host INPUT firewall); not fatal — prefetch pulls run on the host", label, cname, url)
-	}, fmt.Sprintf("%s: reachable from runner container %s at %s", label, cname, url), r)
-}
-
 func checkOrphanRunners(w io.Writer, hostName string, h *host.Host, runners []config.RunnerConfig, r *Result) {
 	configured := runner.ConfiguredInstanceSet(runners, hostName)
 	orphans, err := runner.OrphanInstances(h, configured)
@@ -1123,11 +614,8 @@ func checkRunnerDiskUsage(w io.Writer, hostName string, h *host.Host, runners []
 			}
 			r.warnf(w, hostName, "disk: instance %s uses %s under %s; run: gh sr disk prune --yes", label, runner.FormatBytesHuman(entry.TotalBytes), entry.Path)
 		}
-		if entry.Mode != "native" && entry.DanglingVolumes >= runner.DanglingVolumeWarnThreshold() {
-			r.warnf(w, hostName, "disk: instance %s holds %s dangling anonymous volume(s) in its inner Docker (leaked by service containers removed without 'docker rm -v'); run: gh sr disk prune --yes", inst, strconv.FormatInt(entry.DanglingVolumes, 10))
-		}
 		if entry.NoDataCowKnown && !entry.NoDataCow {
-			r.warnf(w, hostName, "disk: instance %s is on btrfs without nodatacow; the inner Docker's synced metadata writes pay COW + compression on every fsync (minute-long `docker run`s under CI load); run: chattr +C %s %s/docker-data (new instances get it automatically; `gh sr rebuild` applies it)", inst, entry.Path, entry.Path)
+			r.warnf(w, hostName, "disk: instance %s is on btrfs without nodatacow; fsync-heavy writes under CI load pay COW + compression on every fsync; run: chattr +C %s (new instances get it automatically)", inst, entry.Path)
 		}
 	}
 }

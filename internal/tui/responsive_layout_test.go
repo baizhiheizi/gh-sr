@@ -24,15 +24,14 @@ var widthFixtures = []int{30, 40, 45, 60, 80, 100, 120, 200}
 func overflowFixtureStatuses() []runner.RunnerStatus {
 	return []runner.RunnerStatus{
 		{
-			Instance:            "prod-runner-with-a-fairly-long-instance-name-01",
-			Host:                "host1.very-long-hostname.example.internal",
-			Repo:                "organisation-with-long-name/extremely-long-repository-name",
-			Mode:                "container",
-			ContainerImage:      "gh-sr/agentic-runner:2.320.0-20240101",
-			ContainerImageBuild: "sha256:abcdef0123456789",
-			Local:               "running",
-			Remote:              "online",
-			Labels:              "self-hosted,linux,x64,production,region-eu-west-1",
+			Instance: "prod-runner-with-a-fairly-long-instance-name-01",
+			Host:     "host1.very-long-hostname.example.internal",
+			Repo:     "organisation-with-long-name/extremely-long-repository-name",
+			Mode:     "native",
+			Version:  "sha256:abcdef0123456789",
+			Local:    "running",
+			Remote:   "online",
+			Labels:   "self-hosted,linux,x64,production,region-eu-west-1",
 		},
 		{
 			Instance: "runner-2",
@@ -327,13 +326,11 @@ func utf8ValidString(s string) bool {
 func columnMappingFixture() []runner.RunnerStatus {
 	return []runner.RunnerStatus{
 		{
-			Instance: "I0", Host: "H0", Repo: "R0", Mode: "M0",
-			ContainerImage: "G0", ContainerImageBuild: "B0",
+			Instance: "I0", Host: "H0", Repo: "R0", Mode: "M0", Version: "B0",
 			Local: "L0", Remote: "O0", Labels: "Z0",
 		},
 		{
-			Instance: "I1", Host: "H1", Repo: "R1", Mode: "M1",
-			ContainerImage: "G1", ContainerImageBuild: "B1",
+			Instance: "I1", Host: "H1", Repo: "R1", Mode: "M1", Version: "B1",
 			Local: "L1", Remote: "O1", Labels: "Z1",
 		},
 	}

@@ -122,6 +122,10 @@ func Detect(h *host.Host, instance string) (Kind, error) {
 type InstallOpts struct {
 	// System (Linux only) install unit under /etc/systemd/system with User=/Group=.
 	System bool
+	// CPUs / Memory (Linux only) render CPUQuota=/MemoryMax= lines into the
+	// systemd unit. Empty = no cap for that dimension.
+	CPUs   string
+	Memory string
 }
 
 // Install writes platform autostart definitions and enables them.
@@ -138,10 +142,14 @@ func Install(h *host.Host, instance string, opts InstallOpts) error {
 
 	switch h.OS {
 	case "linux":
-		if opts.System {
-			return installSystemdSystem(h, san, home, runnerDir)
+		quotas, qerr := QuotaLines(opts.CPUs, opts.Memory)
+		if qerr != nil {
+			return qerr
 		}
-		return installSystemdUser(h, san, home, runnerDir)
+		if opts.System {
+			return installSystemdSystem(h, san, home, runnerDir, quotas)
+		}
+		return installSystemdUser(h, san, home, runnerDir, quotas)
 	case "darwin":
 		return installLaunchd(h, san, runnerDir, home)
 	case "windows":
@@ -151,8 +159,8 @@ func Install(h *host.Host, instance string, opts InstallOpts) error {
 	}
 }
 
-func installSystemdUser(h *host.Host, san, home, absRunnerDir string) error {
-	unit := systemdUserUnit(san, absRunnerDir)
+func installSystemdUser(h *host.Host, san, home, absRunnerDir, quotas string) error {
+	unit := systemdUserUnit(san, absRunnerDir, quotas)
 	base := ServiceBasename(san)
 	fullUnitPath := home + "/.config/systemd/user/" + base + ".service"
 
@@ -167,7 +175,7 @@ func installSystemdUser(h *host.Host, san, home, absRunnerDir string) error {
 	return nil
 }
 
-func installSystemdSystem(h *host.Host, san, home, absRunnerDir string) error {
+func installSystemdSystem(h *host.Host, san, home, absRunnerDir, quotas string) error {
 	// Combine `id -un` and `id -gn` into a single SSH call. Both probes
 	// answer the same correlated question ("who am I, what group?") from the
 	// same host state, so they belong in one shell invocation. Saves 1 SSH
@@ -184,7 +192,7 @@ func installSystemdSystem(h *host.Host, san, home, absRunnerDir string) error {
 		return fmt.Errorf("id -un/-gn: expected 2 lines, got %d", len(whoLines))
 	}
 	user, group := strings.TrimSpace(whoLines[0]), strings.TrimSpace(whoLines[1])
-	unit := systemdSystemUnit(san, absRunnerDir, user, group)
+	unit := systemdSystemUnit(san, absRunnerDir, user, group, quotas)
 	base := ServiceBasename(san)
 	sysPath := "/etc/systemd/system/" + base + ".service"
 

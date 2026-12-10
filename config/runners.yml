@@ -1,24 +1,36 @@
 # Self-hosted runner manager configuration
 # Edit this file, then run: gh sr up
 # Authentication: run `gh auth login` — gh sr uses the GitHub CLI token only.
+#
+# Every runner runs natively on its host (one listener process per instance,
+# under ~/.gh-sr/runners/<instance>). Multiple pools for multiple projects
+# can share one host; prefer one org-level shared pool with per-project
+# labels (runs-on routing) over one repo pool per project so idle capacity
+# is shared.
+
+# Optional: npm registry override. When set, setup writes it to the runner
+# user's ~/.npmrc so npm/npx/pnpm/bun install from a mirror reachable
+# without the WAN proxy — e.g. on China-network hosts.
+# Empty = npm's default registry.
+#
+# npm_registry: https://registry.npmmirror.com
 
 hosts:
-  # Example hosts:
+  # Example hosts (os and arch are auto-detected over SSH — you only need addr):
   #
   # mac-mini:
-  #   addr: user@192.168.1.50   # SSH target
-  #   os: darwin
-  #   arch: arm64
+  #   addr: user@192.168.1.50   # SSH target (os/arch auto-detected)
   #
   # win-pc:
-  #   addr: user@192.168.1.51   # SSH target (enable OpenSSH Server on Windows)
-  #   os: windows
-  #   arch: amd64
+  #   addr: user@192.168.1.51   # SSH target (os/arch auto-detected)
+  #   # windows_ps: pwsh   # optional: use pwsh.exe instead of powershell.exe for remote scripts
   #
   # vps-1:
-  #   addr: root@203.0.113.10
-  #   os: linux
-  #   arch: amd64
+  #   addr: root@203.0.113.10   # os/arch auto-detected
+  #   capacity:                  # optional host-wide capacity budget
+  #     cpu_budget_percent: 80   # share of host cores the fleet should stay within (doctor reports posture)
+  #     memory_reserve: "8GiB"   # memory to keep free for the OS/other work
+  #     max_slots: 12            # hard ceiling on summed runner counts on this host (config load enforces)
   #
   # Local host (the machine running gh sr):
   #
@@ -54,15 +66,6 @@ runners:
   #   # existing pool — gh sr remove would also drop the entry from your
   #   # runners.yml, leaving gh sr up nothing to bring back.
   #
-  # Organization-level runner (shared across all repos in the org):
-  #
-  # - name: org-ci
-  #   org: my-org
-  #   group: ci-pool          # optional; create the group in GitHub org settings first
-  #   host: vps-1
-  #   count: 4
-  #   labels: [self-hosted, Linux, X64]
-  #
   # Runner on the local machine:
   #
   # - name: my-project-local
@@ -71,20 +74,29 @@ runners:
   #   count: 1
   #   labels: [self-hosted, Linux, X64]
   #
-  # Agentic Workflow runner (GitHub Agentic Workflows with gh-aw):
-  # profile: agentic always runs in container mode (DinD): each instance is isolated
-  # and every job runs from a pristine inner state. The host only needs Docker (with
-  # privileged-container support); gh-aw and all dependencies live inside the image
-  # gh sr builds. Use count: N for N concurrent agentic jobs.
+  # Organization-level shared pool (all repos in the org route here by label):
   #
-  # - name: agentic-runner
+  # - name: org-runner
+  #   org: my-org
+  #   group: my-runner-group   # optional; create the group in GitHub org settings first
+  #   host: vps-1
+  #   count: 4
+  #   labels: [self-hosted, Linux, X64]
+  #
+  # Heavy project pool with per-instance resource caps (Linux: systemd
+  # CPUQuota/MemoryMax; applied when the unit is installed / at setup):
+  #
+  # - name: heavy-ci
+  #   repo: owner/big-app
+  #   host: vps-1
+  #   count: 2
+  #   labels: [self-hosted, Linux, X64, heavy]
+  #   cpus: "6"            # "6", "1.5"; empty = uncapped
+  #   memory: "12g"        # "12g", "512Mi"; 6 MiB floor, keep >= "4g"
+  #
+  # Ephemeral runner (one job then auto-deregister):
+  #
+  # - name: ephemeral-runner
   #   repo: owner/repo
   #   host: vps-1
-  #   count: 3
-  #   profile: agentic   # implies runner_mode: container; "agentic" label auto-added
-  #   # Optional per-instance resource caps so one CPU- or RAM-heavy job cannot
-  #   # starve the host (container mode only; `gh sr rebuild <name>` applies
-  #   # changes to an existing pool):
-  #   cpus: "8"          # docker create --cpus: "8", "1.5"; empty = unlimited
-  #   memory: "12g"      # docker create --memory: "12g", "512Mi"; 6 MiB floor;
-  #                      # keep >= "4g" (each instance also runs an inner dockerd)
+  #   ephemeral: true

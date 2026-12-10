@@ -35,7 +35,7 @@ type Result struct {
 //
 // ns/op is warn-only (there is deliberately no NsFail): wall-clock time on
 // the shared self-hosted runner is load-contaminated by construction — the
-// same host runs the agentic workflow fleet (scheduled Repo Assist runs,
+// same host runs the regular CI runner fleet (concurrent project jobs,
 // PR-triggered reviewers), and contention inflates every benchmark roughly
 // proportionally. Measured on 2026-11-02 with byte-identical code: a
 // 61.7 µs benchmark reported +92% (+56.7 µs) while B/op and allocs/op

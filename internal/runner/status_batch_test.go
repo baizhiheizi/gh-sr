@@ -24,11 +24,10 @@ func batchTestHost(mock *testutil.MockExecutor) *host.Host {
 
 func batchTestRC(count int) config.RunnerConfig {
 	return config.RunnerConfig{
-		Name:       "ci",
-		Repo:       "owner/repo",
-		Host:       "h",
-		Count:      count,
-		RunnerMode: config.RunnerModeNative,
+		Name:  "ci",
+		Repo:  "owner/repo",
+		Host:  "h",
+		Count: count,
 	}
 }
 
@@ -109,9 +108,6 @@ func TestNativeStatusBatchScriptRejectsUnsanitizedName(t *testing.T) {
 		if _, ok := nativeStatusBatchRows([]string{bad}); ok {
 			t.Errorf("nativeStatusBatchRows(%q) = ok, want false", bad)
 		}
-		if _, ok := containerStatusBatchRows([]string{bad}); ok {
-			t.Errorf("containerStatusBatchRows(%q) = ok, want false", bad)
-		}
 	}
 }
 
@@ -161,26 +157,6 @@ func TestParseNativeStatusBatch(t *testing.T) {
 	}
 }
 
-func TestParseContainerStatusBatch(t *testing.T) {
-	out := containerStatusBatchTag + "1|running|gh-sr/agentic-runner:v1|sha256:abc|cafebabe\n" +
-		containerStatusBatchTag + "2|not installed|||\n" +
-		containerStatusBatchTag + "3|failed|img|sha|rev\n"
-
-	results, ok := parseStatusBatch(out, containerStatusBatchTag, 3, parseContainerStatusTail)
-	if !ok {
-		t.Fatal("parse failed on well-formed output")
-	}
-	if results[0].local != "running" || results[0].image != "gh-sr/agentic-runner:v1" || results[0].imageRev != "cafebabe" {
-		t.Errorf("results[0] = %+v", results[0])
-	}
-	if results[1].local != "not installed" || results[1].image != "" || results[1].imageRev != "" {
-		t.Errorf("results[1] = %+v", results[1])
-	}
-	if results[2].local != "failed" || results[2].image != "img" || results[2].imageRev != "rev" {
-		t.Errorf("results[2] = %+v", results[2])
-	}
-}
-
 // TestStatusBatchScriptLengthGrowsOnlyWithNames is the regression guard for
 // the SSH max-packet finding: the old script inlined ~1.3 KB of shell per
 // instance, so 24 runners exceeded a 32 KB packet and silently fell back to
@@ -204,18 +180,9 @@ func TestStatusBatchScriptLengthGrowsOnlyWithNames(t *testing.T) {
 	}
 	assertScriptGrowthOnlyFromRows(t, "native", s1, nativeRows1, s64, nativeRows64)
 
-	containerRows1, _ := containerStatusBatchRows(one)
-	containerRows64, _ := containerStatusBatchRows(instances)
-	c1, cn1 := buildContainerStatusBatchScript(h, containerRows1)
-	c64, cn64 := buildContainerStatusBatchScript(h, containerRows64)
-	if cn1 != 1 || cn64 != 64 {
-		t.Fatalf("container chunk sizes = %d, %d; want 1, 64", cn1, cn64)
-	}
-	assertScriptGrowthOnlyFromRows(t, "container", c1, containerRows1, c64, containerRows64)
-
-	if len(s64) >= statusBatchScriptMaxBytes || len(c64) >= statusBatchScriptMaxBytes {
-		t.Fatalf("64-instance script hit the cap (native %d, container %d, cap %d)",
-			len(s64), len(c64), statusBatchScriptMaxBytes)
+	if len(s64) >= statusBatchScriptMaxBytes {
+		t.Fatalf("64-instance script hit the cap (native %d, cap %d)",
+			len(s64), statusBatchScriptMaxBytes)
 	}
 }
 
@@ -298,8 +265,8 @@ func TestManagerStatusBatchNative(t *testing.T) {
 			if s.Local != "running" {
 				t.Errorf("count=%d statuses[%d].Local = %q, want running", count, i, s.Local)
 			}
-			if s.ContainerImageBuild != statusScenarioVersion {
-				t.Errorf("count=%d statuses[%d] version = %q, want %q", count, i, s.ContainerImageBuild, statusScenarioVersion)
+			if s.Version != statusScenarioVersion {
+				t.Errorf("count=%d statuses[%d] version = %q, want %q", count, i, s.Version, statusScenarioVersion)
 			}
 		}
 	}
@@ -319,8 +286,8 @@ func TestManagerStatusBatchNativeVersionDash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if statuses[0].ContainerImageBuild != "-" {
-		t.Errorf("version = %q, want -", statuses[0].ContainerImageBuild)
+	if statuses[0].Version != "-" {
+		t.Errorf("version = %q, want -", statuses[0].Version)
 	}
 }
 
@@ -349,8 +316,8 @@ func TestManagerStatusBatchFallback(t *testing.T) {
 		t.Errorf("%d round trips, want 3 (1 failed batch + 1 one-shot per instance)", len(mock.Calls))
 	}
 	for i, s := range statuses {
-		if s.Local != "running" || s.ContainerImageBuild != statusScenarioVersion {
-			t.Errorf("statuses[%d] = {%q %q}, want {running %s}", i, s.Local, s.ContainerImageBuild, statusScenarioVersion)
+		if s.Local != "running" || s.Version != statusScenarioVersion {
+			t.Errorf("statuses[%d] = {%q %q}, want {running %s}", i, s.Local, s.Version, statusScenarioVersion)
 		}
 	}
 }
@@ -383,56 +350,6 @@ func TestManagerStatusBatchMalformedOutputFallsBack(t *testing.T) {
 		if s.Local != "running" {
 			t.Errorf("statuses[%d].Local = %q, want running", i, s.Local)
 		}
-	}
-}
-
-// TestManagerStatusBatchContainer covers the container batch: one round trip,
-// statuses identical to the per-instance shape, and the truncated-output
-// fallback.
-func TestManagerStatusBatchContainer(t *testing.T) {
-	rc := batchTestRC(3)
-	rc.RunnerMode = config.RunnerModeContainer
-
-	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, statusBatchScriptHeader) {
-			return composeContainerStatusBatchOutput(3), nil
-		}
-		t.Errorf("per-instance container probe issued alongside batch: %q", cmd[:min(len(cmd), 60)])
-		return "", nil
-	}}
-	h := batchTestHost(mock)
-	mgr := newManager("")
-
-	statuses, err := mgr.Status(h, rc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(mock.Calls) != 1 {
-		t.Errorf("%d round trips, want 1 (batch only)", len(mock.Calls))
-	}
-	for i, s := range statuses {
-		if s.Local != "running" || s.ContainerImage != "gh-sr/agentic-runner:v1" || s.ContainerImageRevision != "cafebabe" {
-			t.Errorf("statuses[%d] = {%q %q %q}", i, s.Local, s.ContainerImage, s.ContainerImageRevision)
-		}
-		if s.ContainerImageBuild == "" {
-			t.Errorf("statuses[%d].ContainerImageBuild empty — formatContainerImageBuild not applied", i)
-		}
-	}
-
-	// Truncated batch output (instance 3 missing) → fallback to per-instance.
-	mock = &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, statusBatchScriptHeader) {
-			return composeContainerStatusBatchOutput(2), nil // instance 3 missing
-		}
-		return containerStatusMock(cmd)
-	}}
-	h = batchTestHost(mock)
-	statuses, err = mgr.Status(h, rc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(statuses) != 3 || statuses[2].Local != "running" {
-		t.Errorf("fallback statuses[2] = %+v, want running", statuses[2])
 	}
 }
 
@@ -716,31 +633,6 @@ exec "$@"
 	}
 }
 
-// TestContainerStatusProbeBody_IsSingleSourceOfTruth pins the shared shell
-// state machine: both the one-shot probe and the Status batch must embed the
-// exact containerStatusProbeBody fragment, exactly once. This is what stops
-// an IMAGE / REVISION payload change from drifting between the two paths.
-func TestContainerStatusProbeBody_IsSingleSourceOfTruth(t *testing.T) {
-	body := containerStatusProbeBody()
-	h := batchTestHost(&testutil.MockExecutor{})
-	rows, ok := containerStatusBatchRows([]string{"ci-1"})
-	if !ok {
-		t.Fatal("row build failed")
-	}
-	batch, count := buildContainerStatusBatchScript(h, rows)
-	if count != 1 {
-		t.Fatalf("chunk carries %d rows, want 1", count)
-	}
-	for name, script := range map[string]string{
-		"one-shot": containerLocalStatusOneShotScript("ci-1"),
-		"batch":    batch,
-	} {
-		if got := strings.Count(script, body); got != 1 {
-			t.Errorf("%s script embeds the probe body %d times, want 1\nscript:\n%s", name, got, script)
-		}
-	}
-}
-
 // TestNativeStatusProbeBody_IsSingleSourceOfTruth pins the shared shell state
 // machine: both the per-instance one-shot probe and the Status batch must
 // embed the exact nativeStatusProbeBody fragment, exactly once. This is what
@@ -769,85 +661,6 @@ func TestNativeStatusProbeBody_IsSingleSourceOfTruth(t *testing.T) {
 		if got := strings.Count(script, body); got != 1 {
 			t.Errorf("%s script embeds the probe body %d times, want 1\nscript:\n%s", name, got, script)
 		}
-	}
-}
-
-// TestContainerStatusBatchScriptShell executes both script shapes under a
-// real POSIX shell with a docker shim, asserting that the batch payload is
-// byte-for-byte the one-shot payload for the bootstrap-failed, missing
-// container, and running-container cases.
-func TestContainerStatusBatchScriptShell(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("POSIX-shell scenario test needs a Linux host")
-	}
-	shPath := "/bin/sh"
-	if _, err := os.Stat(shPath); err != nil {
-		t.Skipf("no %s: %v", shPath, err)
-	}
-
-	h := batchTestHost(&testutil.MockExecutor{})
-	rows, _ := containerStatusBatchRows([]string{"ci-1"})
-	batch, count := buildContainerStatusBatchScript(h, rows)
-	if count != 1 {
-		t.Fatalf("chunk carries %d rows, want 1", count)
-	}
-	oneShot := containerLocalStatusOneShotScript("ci-1")
-
-	scenarios := []struct {
-		name      string
-		marker    bool   // bootstrap-failed marker present
-		inspect   string // docker inspect answer; empty = container absent
-		rev       string // docker image inspect answer
-		wantState string
-	}{
-		{name: "container missing", wantState: "not installed"},
-		{name: "bootstrap failed without container", marker: true, wantState: "failed"},
-		{name: "running container", inspect: "running|gh-sr/agentic-runner:v1|sha256:abc", rev: "cafebabe", wantState: "running"},
-		{name: "bootstrap failed with container", marker: true, inspect: "exited|gh-sr/agentic-runner:v1|sha256:abc", rev: "cafebabe", wantState: "failed"},
-	}
-
-	for _, sc := range scenarios {
-		t.Run(sc.name, func(t *testing.T) {
-			home := t.TempDir()
-			dir := filepath.Join(home, ".gh-sr", "runners", "ci-1")
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if sc.marker {
-				if err := os.WriteFile(filepath.Join(dir, "bootstrap-failed"), []byte(""), 0o644); err != nil {
-					t.Fatal(err)
-				}
-			}
-			bin := t.TempDir()
-			writeShim(t, bin, "docker", `#!/bin/sh
-case "$1" in
-  inspect)
-    [ -n "$SHIM_DOCKER_INSPECT" ] && printf '%s\n' "$SHIM_DOCKER_INSPECT" || exit 1 ;;
-  image)
-    printf '%s\n' "$SHIM_DOCKER_REV" ;;
-esac
-`)
-			env := map[string]string{
-				"SHIM_DOCKER_INSPECT": sc.inspect,
-				"SHIM_DOCKER_REV":     sc.rev,
-			}
-			oneOut, err := runScript(t, shPath, bin, home, oneShot, env)
-			if err != nil {
-				t.Fatalf("one-shot script failed: %v\noutput:\n%s", err, oneOut)
-			}
-			batchOut, err := runScript(t, shPath, bin, home, batch, env)
-			if err != nil {
-				t.Fatalf("batch script failed: %v\noutput:\n%s", err, batchOut)
-			}
-			payload := strings.TrimSpace(oneOut)
-			if want := containerStatusBatchTag + "1|" + payload; !strings.Contains(batchOut, want) {
-				t.Errorf("batch emitted %q, want %q", strings.TrimSpace(batchOut), want)
-			}
-			local, _, _ := parseContainerStatusInspectOutput(payload)
-			if local != sc.wantState {
-				t.Errorf("state = %q, want %q (payload %q)", local, sc.wantState, payload)
-			}
-		})
 	}
 }
 

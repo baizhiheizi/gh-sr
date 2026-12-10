@@ -16,8 +16,7 @@ import (
 // path cost 2-3 round trips per instance (the linuxInstanceProbe marker
 // probe, then the svc.sh systemctl state probe, or the autostart state probe
 // twice — ServiceActiveState is called both directly and through
-// IsServiceActive), and the container path cost one round trip per instance.
-// A 16-instance host paid 32 round trips per Status tick on the TUI refresh
+// IsServiceActive), // A 16-instance host paid 32 round trips per Status tick on the TUI refresh
 // path; the batch answers all of them in one.
 //
 // Both scripts render the state machine ONCE and drive it from a remote loop
@@ -30,7 +29,6 @@ import (
 // Each loop iteration emits one tagged marker (internal/probe wire format):
 //
 //	@@ns:<i>|<local-state>|<runner-version>   (native Linux)
-//	@@cs:<i>|<status>|<configImage>|<digest>|<imageRev>   (container)
 //
 // so the Go-side parse feeds the same per-instance values the per-instance
 // probes produced. A batch failure (SSH error, malformed or truncated output)
@@ -42,10 +40,7 @@ import (
 // recognise a batch script on the wire.
 const statusBatchScriptHeader = "# ghsr-batch-status-v1"
 
-const (
-	nativeStatusBatchTag    = "@@ns:"
-	containerStatusBatchTag = "@@cs:"
-)
+const nativeStatusBatchTag = "@@ns:"
 
 // statusBatchRowsDelim terminates the heredoc that carries the instance list.
 // It is quoted on the shell side (<<'...') so instance names are never
@@ -66,13 +61,10 @@ const statusBatchRowsDelim = "GHSR_STATUS_INSTANCES"
 const statusBatchScriptMaxBytes = 16 * 1024
 
 // statusBatchResult carries the per-instance answers one batch script
-// produced. Native probes fill local+version; container probes fill
-// local+image+imageRev.
+// produced: the local state string plus the installed runner version.
 type statusBatchResult struct {
-	local    string
-	version  string
-	image    string
-	imageRev string
+	local   string
+	version string
 }
 
 // statusNativeBatch answers Manager.Status's native Linux probes for every
@@ -86,19 +78,6 @@ func statusNativeBatch(h *host.Host, instances []string) ([]statusBatchResult, b
 	}
 	prefix := nativeStatusBatchPrefix(h)
 	return runStatusBatch(h, rows, nativeStatusBatchTag, parseNativeStatusTail,
-		func(chunk []string) string { return renderStatusBatchScript(prefix, chunk) })
-}
-
-// containerStatusBatch answers Manager.Status's container probes for every
-// instance in one round trip. ok=false means fall back to the per-instance
-// containerLocalStatusOneShot probes.
-func containerStatusBatch(h *host.Host, instances []string) ([]statusBatchResult, bool) {
-	rows, ok := containerStatusBatchRows(instances)
-	if !ok {
-		return nil, false
-	}
-	prefix := containerStatusBatchPrefix(h)
-	return runStatusBatch(h, rows, containerStatusBatchTag, parseContainerStatusTail,
 		func(chunk []string) string { return renderStatusBatchScript(prefix, chunk) })
 }
 
@@ -117,19 +96,6 @@ func nativeStatusBatchRows(instances []string) ([]string, bool) {
 			return nil, false
 		}
 		rows[i] = inst + "|" + autostart.ServiceBasename(san)
-	}
-	return rows, true
-}
-
-// containerStatusBatchRows renders one heredoc row per instance. The
-// container name is derived from $inst inside the remote loop.
-func containerStatusBatchRows(instances []string) ([]string, bool) {
-	rows := make([]string, len(instances))
-	for i, inst := range instances {
-		if !statusBatchRowSafe(inst) {
-			return nil, false
-		}
-		rows[i] = inst
 	}
 	return rows, true
 }
@@ -237,10 +203,6 @@ func parseStatusBatch(out, tag string, n int, parseTail func(tail string, r *sta
 
 func parseNativeStatusTail(tail string, r *statusBatchResult) {
 	r.local, r.version, _ = strings.Cut(tail, "|")
-}
-
-func parseContainerStatusTail(tail string, r *statusBatchResult) {
-	r.local, r.image, r.imageRev = parseContainerStatusInspectOutput(tail)
 }
 
 // nativeStatusElevationGate is the one-time elevation check both native
@@ -434,35 +396,6 @@ func statusNativeOneShot(h *host.Host, instanceName string) (local, version stri
 // caller must fall back.
 func buildNativeStatusBatchScript(h *host.Host, rows []string) (string, int) {
 	prefix := nativeStatusBatchPrefix(h)
-	return statusBatchChunkScript(rows, func(chunk []string) string {
-		return renderStatusBatchScript(prefix, chunk)
-	})
-}
-
-// containerStatusBatchPrefix renders the single copy of the container status
-// state machine, driven by a remote loop over the instance rows. The body is
-// containerStatusProbeBody — the exact same fragment the one-shot probe runs
-// — so a payload or bootstrap-failed change cannot drift between the two
-// paths. Only the emit differs: one-shot prints `st`, the batch tags it.
-func containerStatusBatchPrefix(h *host.Host) string {
-	var b strings.Builder
-	b.WriteString(statusBatchScriptHeader + "\n")
-	b.WriteString("n=0\n")
-	b.WriteString("while IFS= read -r inst; do\n")
-	b.WriteString("  [ -n \"$inst\" ] || continue\n")
-	b.WriteString("  n=$((n+1))\n")
-	fmt.Fprintf(&b, "  sd=\"%s/$inst\"\n", h.RunnerBaseDir())
-	b.WriteString("  cid=\"gh-sr-$inst\"\n")
-	b.WriteString(containerStatusProbeBody())
-	probe.NewWriter(&b).Echo(containerStatusBatchTag, "$n", "$st")
-	b.WriteString("done <<'" + statusBatchRowsDelim + "'\n")
-	return b.String()
-}
-
-// buildContainerStatusBatchScript renders one bounded chunk of the container
-// batch script; see buildNativeStatusBatchScript for the chunk contract.
-func buildContainerStatusBatchScript(h *host.Host, rows []string) (string, int) {
-	prefix := containerStatusBatchPrefix(h)
 	return statusBatchChunkScript(rows, func(chunk []string) string {
 		return renderStatusBatchScript(prefix, chunk)
 	})

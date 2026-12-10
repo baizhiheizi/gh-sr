@@ -17,7 +17,7 @@ import (
 // not-installed state. (The container-mode skip lives in ServiceInstall /
 // ServiceUninstall; ServiceStatus is intentionally a uniform read across
 // both runner modes.)
-func TestServiceStatus_containerModeNoAutostart(t *testing.T) {
+func TestServiceStatus_nativeRowReportsModeColumn(t *testing.T) {
 	t.Parallel()
 	installMockConnectHost(t, map[string]host.Executor{
 		"x1": &testutil.MockExecutor{},
@@ -28,7 +28,7 @@ func TestServiceStatus_containerModeNoAutostart(t *testing.T) {
 			"x1": {Addr: "local", OS: "linux"},
 		},
 		Runners: []config.RunnerConfig{
-			{Name: "agentic", Host: "x1", Repo: "o/r", Count: 1, RunnerMode: config.RunnerModeContainer},
+			{Name: "agentic", Host: "x1", Repo: "o/r", Count: 1},
 		},
 	}
 	var buf bytes.Buffer
@@ -37,7 +37,7 @@ func TestServiceStatus_containerModeNoAutostart(t *testing.T) {
 	}
 	out := buf.String()
 	if !strings.Contains(out, "agentic-1 @ x1") {
-		t.Fatalf("expected status row for container runner, got:\n%s", out)
+		t.Fatalf("expected status row, got:\n%s", out)
 	}
 	if !strings.Contains(out, "[native]") {
 		t.Fatalf("expected [native] mode column (ServiceStatus always reports native), got:\n%s", out)

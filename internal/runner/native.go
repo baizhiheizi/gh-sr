@@ -271,14 +271,38 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 		return err
 	}
 
+	if m.NPMRegistry != "" && h.OS != "windows" {
+		if _, err := h.Run(fmt.Sprintf("printf 'registry=%s\\n' %s > \"$HOME/.npmrc\"", m.NPMRegistry, hostshell.PosixSingleQuote(m.NPMRegistry))); err != nil {
+			fmt.Fprintf(m.out(), "  warning: failed to write ~/.npmrc for npm_registry: %v\n", err)
+		}
+	}
+
 	ghArch := archForGitHub(h.Arch)
 	url := runnerTarballURL(version, h.OS, ghArch)
 	if url == "" {
 		return fmt.Errorf("unsupported OS/arch: %s/%s", h.OS, h.Arch)
 	}
 
+	// Resolve the absolute home once: WriteRemoteBytes single-quotes paths,
+	// so a literal "$HOME/..." path would create a literal $HOME directory
+	// instead of writing into the runner dir. Shell snippets below keep
+	// using dir (unquoted $HOME expands there); file writes use absDir.
+	homeDir := ""
+	if h.OS != "windows" {
+		if homeOut, herr := h.Run(`printf %s "$HOME"`); herr == nil {
+			homeDir = strings.TrimSpace(homeOut)
+		}
+	}
+	absRunnerDir := func(name string) string {
+		if homeDir == "" {
+			return h.RunnerDir(name)
+		}
+		return homeDir + "/.gh-sr/runners/" + name
+	}
+
 	for i, name := range rc.InstanceNames() {
 		dir := h.RunnerDir(name)
+		absDir := absRunnerDir(name)
 
 		installed, _ := NativeRunnerConfigPresent(h, name)
 		if installed {
@@ -289,8 +313,12 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 		fmt.Fprintf(m.out(), "  %s: installing runner v%s...\n", name, version)
 
 		if h.OS == "linux" {
-			installDepsCmd := sudoPrelude() + `
+			// Check first, elevate only when actually installing: the hard
+			// sudo prelude would abort setup on sudo-less hosts (single-user
+			// local machines) even when curl/tar are already present.
+			installDepsCmd := `
 				if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+` + sudoPrelude() + `
 					if command -v apt-get >/dev/null 2>&1; then $SUDO apt-get update && $SUDO apt-get install -y curl tar;
 					elif command -v yum >/dev/null 2>&1; then $SUDO yum install -y curl tar;
 					elif command -v apk >/dev/null 2>&1; then $SUDO apk add curl tar;
@@ -308,8 +336,12 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 				return fmt.Errorf("installing runner on Windows: %w", err)
 			}
 		} else {
-			tarball := fmt.Sprintf("%s/ghsr-runner-%s-%s.tar.gz", h.TempDir(), name, version)
-			fmt.Fprintf(m.out(), "  %s: downloading runner v%s...\n", name, version)
+			// Per-host tarball cache: the runner package is identical for every
+			// instance on this host, so download it once (atomically, via .tmp
+			// + mv) and extract from the local copy for each instance.
+			cacheDir := "$HOME/.gh-sr/runner-cache"
+			cacheFile := fmt.Sprintf("%s/actions-runner-%s-%s-%s.tar.gz", cacheDir, h.OS, ghArch, version)
+			fmt.Fprintf(m.out(), "  %s: downloading runner v%s (per-host cache)...\n", name, version)
 			// nodatacow on btrfs: the native runner's _work/_temp are the same
 			// fsync-heavy checkouts and scratch as the container ones (see
 			// hostshell.PosixNoDataCow); the dir is empty here, so everything the
@@ -318,27 +350,25 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 				return fmt.Errorf("creating runner directory: %w", err)
 			}
 			cmds := fmt.Sprintf(
-				"cd %s && tarball=%s && rm -f \"$tarball\" && "+
-					"curl -fSL --retry 3 --retry-delay 2 -o \"$tarball\" '%s'",
-				dir, tarball, url,
+				"cd %s && cache=\"%s\" && mkdir -p \"%s\" && "+
+					"if [ ! -s \"$cache\" ]; then curl -fSL --retry 8 --retry-all-errors --retry-delay 20 --connect-timeout 20 --speed-limit 10240 --speed-time 60 --max-time 1800 -o \"$cache.tmp\" '%s' && mv \"$cache.tmp\" \"$cache\"; fi && "+
+					"tar xzf \"$cache\"",
+				dir, cacheFile, cacheDir, url,
 			)
 			if _, err := h.Run(cmds); err != nil {
 				return fmt.Errorf("downloading runner: %w", err)
 			}
 			fmt.Fprintf(m.out(), "  %s: extracting runner...\n", name)
-			cmds = fmt.Sprintf("cd %s && tarball=%s && tar xzf \"$tarball\" && rm -f \"$tarball\"", dir, tarball)
-			if _, err := h.Run(cmds); err != nil {
-				return fmt.Errorf("extracting runner: %w", err)
-			}
 		}
 
-		hostshell.WriteRemoteBytes(h, dir+"/.runner-version", []byte(version))
+		hostshell.WriteRemoteBytes(h, absDir+"/.runner-version", []byte(version))
 
 		if h.OS == "linux" {
 			fmt.Fprintf(m.out(), "  %s: installing runner dependencies...\n", name)
+			depsStamp := fmt.Sprintf("$HOME/.gh-sr/runner-cache/.deps-%s-%s-%s.done", h.OS, ghArch, version)
 			depsCmd := fmt.Sprintf(
-				"cd %s && %s && $SUDO ./bin/installdependencies.sh",
-				dir, strings.TrimSpace(sudoPrelude()),
+				"cd %s && stamp=\"%s\" && if [ ! -f \"$stamp\" ]; then\n%s\n$SUDO ./bin/installdependencies.sh && mkdir -p \"$(dirname \"$stamp\")\" && touch \"$stamp\"; fi",
+				dir, depsStamp, strings.TrimSpace(sudoPrelude()),
 			)
 			if _, err := h.Run(depsCmd); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to install runner dependencies: %v\n", name, err)
@@ -363,17 +393,21 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 
 		fmt.Fprintf(m.out(), "  %s: configured\n", name)
 
+		if h.OS != "windows" {
+			m.deployNativeHooks(h, name, dir)
+		}
+
 		// Deploy svc.sh and runsvc.sh for systemd-based service management on Linux.
 		if h.OS == "linux" {
 			// Deploy svc.sh to the runner directory
-			if err := hostshell.WriteRemoteBytes(h, dir+"/svc.sh", []byte(svcShContent)); err != nil {
+			if err := hostshell.WriteRemoteBytes(h, absDir+"/svc.sh", []byte(svcShContent)); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to deploy svc.sh: %v\n", name, err)
 			} else {
 				h.Run(fmt.Sprintf("chmod +x %s/svc.sh", dir))
 			}
 
 			// Deploy the systemd service template
-			if err := hostshell.WriteRemoteBytes(h, dir+"/bin/actions.runner.service.template", []byte(serviceTemplateContent)); err != nil {
+			if err := hostshell.WriteRemoteBytes(h, absDir+"/bin/actions.runner.service.template", []byte(serviceTemplateContent)); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to deploy service template: %v\n", name, err)
 			}
 
@@ -386,16 +420,84 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 			installSvcCmd := fmt.Sprintf("cd %s && %s\n$SUDO ./svc.sh install", dir, strings.TrimSpace(sudoPrelude()))
 			if _, err := h.Run(installSvcCmd); err != nil {
 				fmt.Fprintf(m.out(), "  %s: warning: failed to install svc.sh service: %v\n", name, err)
+			} else if rc.CPUs != "" || rc.Memory != "" {
+				m.applySvcQuotaDropIn(h, name, dir, rc)
 			}
 		}
 	}
 
-	// Note: profile: agentic always runs in container mode (see EffectiveRunnerMode),
-	// so setupNative is only reached for non-agentic native runners. The former
-	// native-agentic host mutations (dnsmasq, sudoers, /opt/hostedtoolcache bind mount,
-	// gh-aw install, image pre-pull) lived inside the runner image instead and have
-	// been removed from the host path.
 	return nil
+}
+
+// deployNativeHooks writes the per-job hooks and the instance .env (hook
+// registration plus per-slot cache dirs for the concurrency-unsafe caches
+// go-build and pip). Best-effort: failures warn and setup continues — the
+// runner works without hooks, just without the workspace self-repair.
+func (m *Manager) deployNativeHooks(h *host.Host, name, dir string) {
+	homeOut, err := h.Run(`printf %s "$HOME"`)
+	if err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to resolve home for hook env: %v\n", name, err)
+		return
+	}
+	home := strings.TrimSpace(homeOut)
+	if home == "" {
+		fmt.Fprintf(m.out(), "  %s: warning: empty home for hook env; skipping .env\n", name)
+		return
+	}
+	slotCache := home + "/.gh-sr/slots/" + name + "/cache"
+	absDir := home + "/.gh-sr/runners/" + name
+	if err := hostshell.WriteRemoteBytes(h, absDir+"/hooks/job-started.sh", []byte(jobStartedHookContent)); err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to deploy job-started hook: %v\n", name, err)
+		return
+	}
+	if err := hostshell.WriteRemoteBytes(h, absDir+"/hooks/job-completed.sh", []byte(jobCompletedHookContent)); err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to deploy job-completed hook: %v\n", name, err)
+		return
+	}
+	// Shared per-host toolcache: persists across jobs and instances (unlike
+	// the old container-image bake), so setup-* downloads are paid once per
+	// host. The host-wide /opt/hostedtoolcache default is often not writable
+	// by the runner user on a single-user host.
+	toolCache := home + "/.gh-sr/toolcache"
+	envContent := fmt.Sprintf("ACTIONS_RUNNER_HOOK_JOB_STARTED=%s/hooks/job-started.sh\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s/hooks/job-completed.sh\nGOCACHE=%s/go-build\nPIP_CACHE_DIR=%s/pip\nRUNNER_TOOL_CACHE=%s\n",
+		absDir, absDir, slotCache, slotCache, toolCache)
+	// Android SDK: export the first existing well-known location so
+	// setup-android-style actions find the host SDK without re-downloading.
+	if sdkOut, serr := h.Run(`for d in /opt/android-sdk "$HOME/.android/sdk" "$HOME/.local/share/android-sdk"; do if [ -d "$d" ]; then printf %s "$d"; break; fi; done`); serr == nil {
+		if sdk := strings.TrimSpace(sdkOut); sdk != "" {
+			envContent += fmt.Sprintf("ANDROID_SDK_ROOT=%s\nANDROID_HOME=%s\n", sdk, sdk)
+		}
+	}
+	if err := hostshell.WriteRemoteBytes(h, absDir+"/.env", []byte(envContent)); err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to write runner .env: %v\n", name, err)
+		return
+	}
+	mkdirCmd := fmt.Sprintf("chmod +x %s/hooks/job-started.sh %s/hooks/job-completed.sh && mkdir -p %s %s %s",
+		hostshell.PosixSingleQuote(absDir), hostshell.PosixSingleQuote(absDir),
+		hostshell.PosixSingleQuote(slotCache+"/go-build"), hostshell.PosixSingleQuote(slotCache+"/pip"),
+		hostshell.PosixSingleQuote(toolCache))
+	if _, err := h.Run(mkdirCmd); err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to chmod hooks / create slot caches: %v\n", name, err)
+	}
+}
+
+// applySvcQuotaDropIn writes a systemd drop-in carrying CPUQuota/MemoryMax
+// for the svc.sh-managed unit of this instance (the unit name is recorded
+// in the instance's .service file by svc.sh install). Best-effort: a
+// failure warns — the runner still starts, just without the cap.
+func (m *Manager) applySvcQuotaDropIn(h *host.Host, name, dir string, rc config.RunnerConfig) {
+	lines, err := autostart.QuotaLines(rc.CPUs, rc.Memory)
+	if err != nil || lines == "" {
+		if err != nil {
+			fmt.Fprintf(m.out(), "  %s: warning: invalid resource quota: %v\n", name, err)
+		}
+		return
+	}
+	script := fmt.Sprintf("%s\nsvc=$(cat %s/.service 2>/dev/null) && [ -n \"$svc\" ] && $SUDO mkdir -p \"/etc/systemd/system/$svc.d\" && printf '[Service]\n%%s' %s | $SUDO tee \"/etc/systemd/system/$svc.d/gh-sr-quota.conf\" >/dev/null && ($SUDO systemctl daemon-reload || true)",
+		strings.TrimSpace(sudoPrelude()), dir, hostshell.PosixSingleQuote(lines))
+	if _, err := h.Run(script); err != nil {
+		fmt.Fprintf(m.out(), "  %s: warning: failed to apply systemd quota drop-in: %v\n", name, err)
+	}
 }
 
 func (m *Manager) startNative(h *host.Host, rc config.RunnerConfig, instanceName string) error {

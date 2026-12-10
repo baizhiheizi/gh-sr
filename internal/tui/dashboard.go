@@ -554,7 +554,7 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 			repoF := m.tuiRepoFilter
 			return func() tea.Msg {
 				var buf bytes.Buffer
-				doctor.Run(&buf, sess.DoctorInput(hostF, repoF, false, false))
+				doctor.Run(&buf, sess.DoctorInput(hostF, repoF, false))
 				return doctorDoneMsg{out: buf.String()}
 			}
 		case 1:

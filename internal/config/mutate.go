@@ -94,7 +94,6 @@ type AddRunnerOpts struct {
 	Count     int
 	Labels    []string
 	Ephemeral bool
-	Profile   string // "agentic" for GitHub Agentic Workflows
 }
 
 // AddRunnerFull adds a runner entry with all options.
@@ -179,12 +178,6 @@ func newRunnerEntry(opts AddRunnerOpts) *yaml.Node {
 		)
 	}
 
-	if opts.Profile != "" {
-		entry.Content = append(entry.Content,
-			&yaml.Node{Kind: yaml.ScalarNode, Value: "profile"},
-			&yaml.Node{Kind: yaml.ScalarNode, Value: opts.Profile},
-		)
-	}
 	return entry
 }
 

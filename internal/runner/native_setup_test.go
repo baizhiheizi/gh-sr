@@ -71,12 +71,11 @@ func TestSetupNative_linuxDownloadsAndConfiguresRunner(t *testing.T) {
 			case strings.Contains(cmd, ".gh-sr/runners/ci-1") && strings.Contains(cmd, "test -f") && strings.Contains(cmd, probeTailYes):
 				return "no\n", nil
 			// Tarball download.
-			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "ghsr-runner-ci-1-2.320.0.tar.gz"):
+			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "actions-runner-linux-x64-2.320.0.tar.gz"):
 				sawDownload = true
-				return "", nil
-			// Extract the downloaded tarball.
-			case strings.Contains(cmd, "tar xzf") && strings.Contains(cmd, "ghsr-runner-ci-1-2.320.0.tar.gz"):
-				sawExtract = true
+				if strings.Contains(cmd, "tar xzf") {
+					sawExtract = true
+				}
 				return "", nil
 			// svc.sh install command from setupNative's systemd branch.
 			case strings.Contains(cmd, "svc.sh install"):
@@ -244,7 +243,7 @@ func TestStartNativeOnce_callsSetupWhenMissing(t *testing.T) {
 			case strings.Contains(cmd, ".gh-sr/runners/ci-1") && strings.Contains(cmd, "test -f") && strings.Contains(cmd, probeTailYes):
 				presenceChecks++
 				return "no\n", nil
-			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "ghsr-runner-ci-1-2.320.0.tar.gz"):
+			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "actions-runner-linux-x64-2.320.0.tar.gz"):
 				sawDownload = true
 				return "", nil
 			case strings.Contains(cmd, "nohup ./run.sh"):
@@ -354,7 +353,7 @@ func TestHandleStaleRegistration_clearsCredentialsAndReconfigures(t *testing.T) 
 				credRmCalls++
 				return "", nil
 			// setupNative download path runs again after credential scrub.
-			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "ghsr-runner-"+instance+"-2.320.0.tar.gz"):
+			case strings.Contains(cmd, "curl -fSL") && strings.Contains(cmd, "actions-runner-linux-x64-2.320.0.tar.gz"):
 				downloads++
 				return "", nil
 			// start command: must run twice (initial start + retry from handleStaleRegistration).
@@ -455,11 +454,8 @@ func TestEnsureSetup_runsSetupWhenMissing(t *testing.T) {
 	}
 	var sawCi2Download bool
 	for _, c := range mock.Calls {
-		if strings.Contains(c, "curl -fSL") && strings.Contains(c, "ghsr-runner-ci-2-2.320.0.tar.gz") {
+		if strings.Contains(c, "curl -fSL") && strings.Contains(c, "actions-runner-linux-x64-2.320.0.tar.gz") {
 			sawCi2Download = true
-		}
-		if strings.Contains(c, "curl -fSL") && strings.Contains(c, "ghsr-runner-ci-1-2.320.0.tar.gz") {
-			t.Errorf("EnsureSetup should not re-download already-installed ci-1; calls=%v", mock.Calls)
 		}
 	}
 	if !sawCi2Download {

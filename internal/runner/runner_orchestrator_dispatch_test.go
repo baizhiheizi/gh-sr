@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -147,131 +146,6 @@ func TestNeedsSetup_nativePropagatesCheckSentinelError(t *testing.T) {
 
 	if !m.NeedsSetup(h, rc) {
 		t.Fatalf("NeedsSetup = false, want true (probe error must be treated as missing install)")
-	}
-}
-
-// TestNeedsSetup_containerAllPresent_returnsFalse covers the container
-// dispatch path: when the instance's Docker container exists, NeedsSetup
-// must not trigger Setup. This pins the !IsContainerMode vs IsContainerMode
-// branch in NeedsSetup that the native-mode tests do not exercise.
-func TestNeedsSetup_containerAllPresent_returnsFalse(t *testing.T) {
-	t.Parallel()
-	m := newManager("")
-	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
-		"rune-1": true,
-		"rune-2": true,
-	})}
-	h := needsSetupMockHost(t, mock)
-	rc := config.RunnerConfig{
-		Name:       "rune",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      2,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	if m.NeedsSetup(h, rc) {
-		t.Fatalf("NeedsSetup = true, want false (all containers present); calls=%v", mock.Calls)
-	}
-}
-
-// TestNeedsSetup_containerMissing_returnsTrue covers the container-mode
-// analogue of native-missing: any container whose Docker container does
-// not exist must trigger Setup.
-func TestNeedsSetup_containerMissing_returnsTrue(t *testing.T) {
-	t.Parallel()
-	m := newManager("")
-	mock := &testutil.MockExecutor{RunFn: answerInstancePresence(map[string]bool{
-		"rune-1": true,
-		"rune-2": false,
-	})}
-	h := needsSetupMockHost(t, mock)
-	rc := config.RunnerConfig{
-		Name:       "rune",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      2,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	if !m.NeedsSetup(h, rc) {
-		t.Fatalf("NeedsSetup = false, want true (rune-2 container missing); calls=%v", mock.Calls)
-	}
-}
-
-// TestRebuildImage_skipsNativeRunner covers the native-mode short-circuit:
-// RebuildImage must NOT call rebuildContainerImage and must log a clear
-// "skipping rebuild (not runner_mode: container)" message. The mock
-// host's Run function explodes if it gets called, which would surface any
-// accidental rebuild attempt.
-func TestRebuildImage_skipsNativeRunner(t *testing.T) {
-	t.Parallel()
-	m := newManager("")
-	var buf bytes.Buffer
-	m.Out = &buf
-	mock := &testutil.MockExecutor{
-		RunFn: func(string) (string, error) {
-			t.Fatalf("RebuildImage on native runner must not invoke the host, got call")
-			return "", nil
-		},
-	}
-	h := needsSetupMockHost(t, mock)
-	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Host: "h", Count: 1}
-
-	if err := m.RebuildImage(h, rc); err != nil {
-		t.Fatalf("RebuildImage native: unexpected error: %v", err)
-	}
-	if !strings.Contains(buf.String(), "skipping rebuild") {
-		t.Fatalf("expected 'skipping rebuild' message, got %q", buf.String())
-	}
-	if !strings.Contains(buf.String(), "ci") {
-		t.Fatalf("expected instance name in message, got %q", buf.String())
-	}
-}
-
-// TestRebuildImage_containerModeDispatchesToRebuildContainerImage covers
-// the container-mode branch: RebuildImage must reach rebuildContainerImage.
-// We force rebuildContainerImage to fail fast by returning 500 from the
-// GitHub release endpoint, so the test does not have to mock the entire
-// docker image build pipeline — only the dispatch is under test.
-func TestRebuildImage_containerModeDispatchesToRebuildContainerImage(t *testing.T) {
-	t.Parallel()
-
-	sawContainerProbe := false
-	mock := &testutil.MockExecutor{
-		RunFn: func(cmd string) (string, error) {
-			// The first stop+rm chain in rebuildContainerImage is the
-			// earliest host-side call after the GitHub version resolve,
-			// so spotting it confirms the dispatch reached
-			// rebuildContainerImage.
-			if strings.Contains(cmd, "docker stop") && strings.Contains(cmd, "docker rm -f") {
-				sawContainerProbe = true
-			}
-			return "", nil
-		},
-	}
-	h := needsSetupMockHost(t, mock)
-
-	// Stub the GitHub client so GetLatestRunnerVersion returns an error
-	// and rebuildContainerImage exits after the per-instance stop+rm
-	// chain (the dispatch is what we care about, not the full rebuild).
-	stub := newFailingGitHubVersionClient(t)
-
-	m := &Manager{GitHub: stub, Out: io.Discard}
-	rc := config.RunnerConfig{
-		Name:       "rune",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      1,
-		Profile:    "agentic",
-		RunnerMode: config.RunnerModeContainer,
-	}
-
-	_ = m.RebuildImage(h, rc)
-	if !sawContainerProbe {
-		t.Fatalf("RebuildImage(container) did not invoke the docker stop+rm teardown; calls=%v", mock.Calls)
 	}
 }
 

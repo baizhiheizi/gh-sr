@@ -144,15 +144,14 @@ func newBenchDashboardModelN(n int) *dashboardModel {
 	statuses := make([]runner.RunnerStatus, n)
 	for i := 0; i < n; i++ {
 		statuses[i] = runner.RunnerStatus{
-			Instance:            "runner-" + strconv.Itoa(i+1),
-			Host:                hosts[i%len(hosts)],
-			Repo:                "o/r" + strconv.Itoa(i+1),
-			Mode:                "container",
-			ContainerImage:      "gh-sr/agentic-runner:2.320.0",
-			ContainerImageBuild: "ok 2m ago",
-			Local:               "running",
-			Remote:              "online",
-			Labels:              "self-hosted,linux,x64",
+			Instance: "runner-" + strconv.Itoa(i+1),
+			Host:     hosts[i%len(hosts)],
+			Repo:     "o/r" + strconv.Itoa(i+1),
+			Mode:     "native",
+			Version:  "ok 2m ago",
+			Local:    "running",
+			Remote:   "online",
+			Labels:   "self-hosted,linux,x64",
 		}
 	}
 	return &dashboardModel{statuses: statuses}

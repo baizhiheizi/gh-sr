@@ -39,7 +39,7 @@ func newSetupGitHubHTTPServer(t *testing.T, tag, token string) *httptest.Server 
 	return ts
 }
 
-// newSetupContainerMockExecutor returns a MockExecutor wired so the container
+// newSetupMockExecutor returns a MockExecutor wired so the container
 // setup path on a Linux host completes the docker probes (image-present,
 // container present) without performing an actual build. This keeps the
 // orchestrator's mgr.Setup call short — the focus of these tests is the
@@ -53,7 +53,7 @@ func newSetupGitHubHTTPServer(t *testing.T, tag, token string) *httptest.Server 
 //   - "docker image inspect"         → "yes" (image present, build skipped)
 //   - "docker inspect" (no image)    → "yes" (container present)
 //   - everything else                → ""
-func newSetupContainerMockExecutor() *testutil.MockExecutor {
+func newSetupMockExecutor() *testutil.MockExecutor {
 	return &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
@@ -74,17 +74,16 @@ func newSetupContainerMockExecutor() *testutil.MockExecutor {
 	}
 }
 
-// makeContainerModeRunners returns n container-mode RunnerConfig entries on
+// makeRunners returns n container-mode RunnerConfig entries on
 // the given host. Names are <prefix>-1 .. <prefix>-n. The runner config
 // matches what the docker flow expects (Repo, Host, RunnerMode=container).
-func makeContainerModeRunners(hostName, prefix string, n int) []config.RunnerConfig {
+func makeRunners(hostName, prefix string, n int) []config.RunnerConfig {
 	out := make([]config.RunnerConfig, n)
 	for i := 0; i < n; i++ {
 		out[i] = config.RunnerConfig{
-			Name:       prefix + "-" + string(rune('1'+i)),
-			Repo:       "o/r",
-			Host:       hostName,
-			RunnerMode: config.RunnerModeContainer,
+			Name: prefix + "-" + string(rune('1'+i)),
+			Repo: "o/r",
+			Host: hostName,
 		}
 	}
 	return out
@@ -99,13 +98,13 @@ func makeContainerModeRunners(hostName, prefix string, n int) []config.RunnerCon
 func TestSetup_DedupesMultipleRunnersOnSameHost(t *testing.T) {
 	t.Parallel()
 
-	exec := newSetupContainerMockExecutor()
+	exec := newSetupMockExecutor()
 	installMockConnectHost(t, map[string]host.Executor{"h1": exec})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1")
-	cfg.Runners = makeContainerModeRunners("h1", "ci", 3)
+	cfg.Runners = makeRunners("h1", "ci", 3)
 
 	var buf bytes.Buffer
 	if err := Setup(&buf, cfg, mgr, "", "", nil); err != nil {
@@ -141,17 +140,17 @@ func TestSetup_DedupPreservesFirstEncounterOrder(t *testing.T) {
 	t.Parallel()
 
 	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
-		"h2": newSetupContainerMockExecutor(),
+		"h1": newSetupMockExecutor(),
+		"h2": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1", "h2")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci-a", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
-		{Name: "ci-b", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
-		{Name: "ci-c", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
+		{Name: "ci-a", Repo: "o/r", Host: "h2"},
+		{Name: "ci-b", Repo: "o/r", Host: "h1"},
+		{Name: "ci-c", Repo: "o/r", Host: "h2"},
 	}
 
 	var buf bytes.Buffer
@@ -180,18 +179,18 @@ func TestSetup_MultiHostEachGetsBanner(t *testing.T) {
 	t.Parallel()
 
 	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
-		"h2": newSetupContainerMockExecutor(),
-		"h3": newSetupContainerMockExecutor(),
+		"h1": newSetupMockExecutor(),
+		"h2": newSetupMockExecutor(),
+		"h3": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1", "h2", "h3")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "a", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
-		{Name: "b", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
-		{Name: "c", Repo: "o/r", Host: "h3", RunnerMode: config.RunnerModeContainer},
+		{Name: "a", Repo: "o/r", Host: "h1"},
+		{Name: "b", Repo: "o/r", Host: "h2"},
+		{Name: "c", Repo: "o/r", Host: "h3"},
 	}
 
 	var buf bytes.Buffer
@@ -217,13 +216,13 @@ func TestSetup_MultiHostEachGetsBanner(t *testing.T) {
 func TestSetup_SetupHostErrorPropagates(t *testing.T) {
 	t.Parallel()
 
-	var sawDockerProbe atomic.Bool
+	var sawRegister atomic.Bool
 	exec := &testutil.MockExecutor{
 		RunFn: func(cmd string) (string, error) {
 			switch {
-			case strings.Contains(cmd, "docker --version"):
-				sawDockerProbe.Store(true)
-				return "no", nil // docker not installed → setupContainer returns ErrDockerNotInstalled-style failure
+			case strings.Contains(cmd, "./config.sh --unattended"):
+				sawRegister.Store(true)
+				return "", errors.New("config.sh failed") // registration failure must propagate out of Setup
 			default:
 				return "", nil
 			}
@@ -235,7 +234,7 @@ func TestSetup_SetupHostErrorPropagates(t *testing.T) {
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
+		{Name: "ci", Repo: "o/r", Host: "h1"},
 	}
 
 	var buf bytes.Buffer
@@ -243,10 +242,8 @@ func TestSetup_SetupHostErrorPropagates(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error from setupHost, got nil")
 	}
-	// The error must mention the underlying cause (ErrDockerNotInstalled or
-	// our sentinel). At minimum, Setup must propagate non-nil.
-	if !sawDockerProbe.Load() {
-		t.Errorf("expected docker --version probe to be issued; calls=%v", exec.Calls)
+	if !sawRegister.Load() {
+		t.Errorf("expected config.sh registration to be attempted; calls=%v", exec.Calls)
 	}
 	if strings.Contains(buf.String(), "Setup complete.") {
 		t.Errorf("'Setup complete.' footer must NOT appear when setupHost errors; got:\n%s", buf.String())
@@ -275,7 +272,7 @@ func TestSetup_SetupHostConnectError(t *testing.T) {
 	mgr := &runner.Manager{}
 	cfg := cfgWithLocalHost("h1")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
+		{Name: "ci", Repo: "o/r", Host: "h1"},
 	}
 
 	var buf bytes.Buffer
@@ -297,15 +294,15 @@ func TestSetup_FilterByHost(t *testing.T) {
 	t.Parallel()
 
 	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
+		"h1": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1", "h2")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci1", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
-		{Name: "ci2", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
+		{Name: "ci1", Repo: "o/r", Host: "h1"},
+		{Name: "ci2", Repo: "o/r", Host: "h2"},
 	}
 
 	var buf bytes.Buffer
@@ -330,17 +327,17 @@ func TestSetup_FilterByNameArgs(t *testing.T) {
 	t.Parallel()
 
 	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
-		"h2": newSetupContainerMockExecutor(),
+		"h1": newSetupMockExecutor(),
+		"h2": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1", "h2")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "r1", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
-		{Name: "r2", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
-		{Name: "r3", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
+		{Name: "r1", Repo: "o/r", Host: "h1"},
+		{Name: "r2", Repo: "o/r", Host: "h2"},
+		{Name: "r3", Repo: "o/r", Host: "h1"},
 	}
 
 	var buf bytes.Buffer
@@ -353,58 +350,6 @@ func TestSetup_FilterByNameArgs(t *testing.T) {
 	}
 	if strings.Contains(out, "Setting up on h2") {
 		t.Errorf("did not expect h2 banner (r2 filtered out); got:\n%s", out)
-	}
-}
-
-// TestSetup_ConsumesConfigBuiltManager pins the C5 contract: the Manager is
-// fully wired from cfg at construction (runner.NewManagerFromConfig), and
-// Setup consumes it without re-applying or clobbering the mapping. This guards
-// the "forgotten wiring call" regression: if a future orchestrator re-zeroes
-// these fields, the container image would report stale indefinitely.
-func TestSetup_ConsumesConfigBuiltManager(t *testing.T) {
-	t.Parallel()
-
-	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
-	})
-
-	cfg := cfgWithLocalHost("h1")
-	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
-	}
-	// Configure the image-extras knobs so we can assert they are present on
-	// the constructed Manager and survive Setup.
-	cfg.ContainerRunnerImage = config.ContainerRunnerImageConfig{
-		ExtraAptPackages:    []string{"jq", "git"},
-		MTU:                 1400,
-		DockerdStartTimeout: 90,
-		BootstrapMaxRetries: 5,
-		StartStaggerSeconds: 3,
-	}
-
-	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
-	mgr := runner.NewManagerFromConfig("pat", cfg)
-	mgr.GitHub = runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
-
-	var buf bytes.Buffer
-	if err := Setup(&buf, cfg, mgr, "", "", nil); err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if got := mgr.ContainerImageExtraApt; len(got) != 2 || got[0] != "jq" || got[1] != "git" {
-		t.Errorf("ContainerImageExtraApt: got %v; want [jq git]", got)
-	}
-	if got := mgr.ContainerMTU; got != 1400 {
-		t.Errorf("ContainerMTU: got %d; want 1400", got)
-	}
-	if got := mgr.ContainerDockerdStartTimeout; got != 90 {
-		t.Errorf("ContainerDockerdStartTimeout: got %d; want 90", got)
-	}
-	if got := mgr.ContainerBootstrapMaxRetries; got != 5 {
-		t.Errorf("ContainerBootstrapMaxRetries: got %d; want 5", got)
-	}
-	if got := mgr.ContainerStartStaggerSeconds; got != 3 {
-		t.Errorf("ContainerStartStaggerSeconds: got %d; want 3", got)
 	}
 }
 
@@ -424,14 +369,14 @@ func TestSetup_NilWriterNotSupported(t *testing.T) {
 	t.Parallel()
 
 	installMockConnectHost(t, map[string]host.Executor{
-		"h1": newSetupContainerMockExecutor(),
+		"h1": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
 	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
 	cfg := cfgWithLocalHost("h1")
 	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
+		{Name: "ci", Repo: "o/r", Host: "h1"},
 	}
 
 	defer func() {
@@ -464,7 +409,7 @@ func TestSetup_HostsDoneMapPicksFirstEncounter(t *testing.T) {
 				return "", h1Err
 			},
 		},
-		"h2": newSetupContainerMockExecutor(),
+		"h2": newSetupMockExecutor(),
 	})
 
 	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
@@ -472,10 +417,10 @@ func TestSetup_HostsDoneMapPicksFirstEncounter(t *testing.T) {
 	cfg := cfgWithLocalHost("h1", "h2")
 	cfg.Runners = []config.RunnerConfig{
 		// First runner on h1 errors out → Setup returns the error.
-		{Name: "fail", Repo: "o/r", Host: "h1", RunnerMode: config.RunnerModeContainer},
+		{Name: "fail", Repo: "o/r", Host: "h1"},
 		// Second runner on h2 never gets attempted (the loop returned
 		// after the first setupHost error).
-		{Name: "ok", Repo: "o/r", Host: "h2", RunnerMode: config.RunnerModeContainer},
+		{Name: "ok", Repo: "o/r", Host: "h2"},
 	}
 
 	var buf bytes.Buffer
@@ -489,5 +434,34 @@ func TestSetup_HostsDoneMapPicksFirstEncounter(t *testing.T) {
 	}
 	if strings.Contains(out, "Setup complete.") {
 		t.Errorf("'Setup complete.' footer must NOT appear after error; got:\n%s", out)
+	}
+}
+
+// TestSetup_ConsumesConfigBuiltManager verifies that Setup runs Setup (the
+// native install path) without disturbing the Manager as built from config.
+// The npm registry override is the remaining config-to-Manager wiring.
+func TestSetup_ConsumesConfigBuiltManager(t *testing.T) {
+	t.Parallel()
+
+	installMockConnectHost(t, map[string]host.Executor{
+		"h1": &testutil.MockExecutor{},
+	})
+
+	cfg := cfgWithLocalHost("h1")
+	cfg.Runners = []config.RunnerConfig{
+		{Name: "ci", Repo: "o/r", Host: "h1", Count: 1},
+	}
+	cfg.NPMRegistry = "https://registry.npmmirror.com"
+
+	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
+	mgr := runner.NewManagerFromConfig("pat", cfg)
+	mgr.GitHub = runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)
+
+	var buf bytes.Buffer
+	if err := Setup(&buf, cfg, mgr, "", "", nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if mgr.NPMRegistry != "https://registry.npmmirror.com" {
+		t.Errorf("NPMRegistry clobbered by Setup: %q", mgr.NPMRegistry)
 	}
 }

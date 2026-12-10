@@ -153,8 +153,8 @@ func TestCollectStatus_NativeSingleRunner(t *testing.T) {
 	if statuses[0].Mode != "native" {
 		t.Errorf("Mode = %q, want %q", statuses[0].Mode, "native")
 	}
-	if statuses[0].ContainerImageBuild != "1.0.0" {
-		t.Errorf("ContainerImageBuild = %q, want %q", statuses[0].ContainerImageBuild, "1.0.0")
+	if statuses[0].Version != "1.0.0" {
+		t.Errorf("Version = %q, want %q", statuses[0].Version, "1.0.0")
 	}
 }
 
@@ -229,8 +229,8 @@ func TestCollectStatus_ConnectErrorYieldsUnreachable(t *testing.T) {
 		if s.Mode != "native" {
 			t.Errorf("statuses[%d].Mode = %q, want %q", i, s.Mode, "native")
 		}
-		if s.ContainerImageBuild != "-" {
-			t.Errorf("statuses[%d].ContainerImageBuild = %q, want %q", i, s.ContainerImageBuild, "-")
+		if s.Version != "-" {
+			t.Errorf("statuses[%d].Version = %q, want %q", i, s.Version, "-")
 		}
 	}
 	out := buf.String()

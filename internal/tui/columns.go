@@ -72,12 +72,11 @@ type statusColumn struct {
 //
 // Responsive policy: columns first truncate (with an ellipsis) down to
 // their per-column floor, then drop in two tiers — LABELS first (widest,
-// least operational), then IMAGE, then BUILD — and, only once those tiers
+// least operational), then VERSION — and, only once those tiers
 // are exhausted and the table still does not fit, the dropLast tier sheds
 // REPO, MODE, HOST and INSTANCE, leaving LOCAL and GITHUB (the two state
 // signals) standing last. Floors sit at the "still readable" threshold
-// rather than the bare minimum, so an 80-column terminal keeps eight
-// readable columns instead of nine crushed ones. MODE/LOCAL/GITHUB are
+// rather than the bare minimum, so an 80-column terminal keeps every readable column instead of crushed ones. MODE/LOCAL/GITHUB are
 // never truncated (pinned) because truncating a status cell would also
 // strip its color — the colorizers match on exact cell text — but they can
 // still be dropped, which keeps the color intact.
@@ -86,25 +85,17 @@ var runnerStatusColumns = []statusColumn{
 	{header: "HOST", cell: func(s runner.RunnerStatus) string { return s.Host }, columnSpec: columnSpec{flex: true, min: 6, dropLast: 3}},
 	{header: "REPO", cell: func(s runner.RunnerStatus) string { return s.Repo }, columnSpec: columnSpec{flex: true, min: 6, dropLast: 5}},
 	{header: "MODE", cell: func(s runner.RunnerStatus) string { return s.Mode }, columnSpec: columnSpec{dropLast: 4}},
-	{header: "IMAGE", cell: imageCell, columnSpec: columnSpec{flex: true, min: 10, drop: 2}},
-	{header: "BUILD", cell: buildCell, color: colorizeImageBuild, columnSpec: columnSpec{drop: 1}},
+	{header: "VERSION", cell: versionCell, columnSpec: columnSpec{drop: 2}},
 	{header: "LOCAL", cell: func(s runner.RunnerStatus) string { return s.Local }, color: colorizeLocalStatus},
 	{header: "GITHUB", cell: func(s runner.RunnerStatus) string { return formatGitHubStatus(s) }, color: colorizeGitHubStatus, columnSpec: columnSpec{dropLast: 1}},
 	{header: "LABELS", cell: func(s runner.RunnerStatus) string { return s.Labels }, columnSpec: columnSpec{flex: true, min: 8, drop: 3}},
 }
 
-func imageCell(s runner.RunnerStatus) string {
-	if s.ContainerImage == "" {
+func versionCell(s runner.RunnerStatus) string {
+	if s.Version == "" {
 		return "-"
 	}
-	return s.ContainerImage
-}
-
-func buildCell(s runner.RunnerStatus) string {
-	if s.ContainerImageBuild == "" {
-		return "-"
-	}
-	return s.ContainerImageBuild
+	return s.Version
 }
 
 // runnerStatusHeaders is the full header list for the CLI status table,
@@ -120,7 +111,7 @@ var runnerStatusHeaders = headersOf(runnerStatusColumns)
 // is derived.
 var runnerStatusSpecs = specsOf(runnerStatusColumns)
 
-// runnerStatusCells builds the nine CLI status cells, derived from
+// runnerStatusCells builds the CLI status cells, derived from
 // runnerStatusColumns so the CLI table and the dashboard cannot drift.
 func runnerStatusCells(s runner.RunnerStatus) []string {
 	cells := make([]string, len(runnerStatusColumns))

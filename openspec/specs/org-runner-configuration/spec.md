@@ -29,7 +29,7 @@ A runner configuration entry MUST support `org` as an alternative to `repo` for 
 
 ### Requirement: Runner group requires org scope
 
-The `group` field MUST only be valid on org-scoped runners. It MUST be passed as `--runnergroup` during native and container registration.
+The `group` field MUST only be valid on org-scoped runners. It MUST be passed as `--runnergroup` during native registration.
 
 #### Scenario: Group without org is rejected
 
@@ -39,7 +39,7 @@ The `group` field MUST only be valid on org-scoped runners. It MUST be passed as
 #### Scenario: Group is passed at registration
 
 - **WHEN** an org-scoped runner with `group: ci-pool` is set up
-- **THEN** registration MUST include `--runnergroup ci-pool` (native `config.sh`/`config.cmd` and container entrypoint)
+- **THEN** registration MUST include `--runnergroup ci-pool` (native `config.sh`/`config.cmd`)
 
 #### Scenario: Empty group uses GitHub default
 

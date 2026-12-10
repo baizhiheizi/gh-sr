@@ -45,12 +45,6 @@ func nativeStatusMock(cmd string) (string, error) {
 	return "S\nU\nV" + statusScenarioVersion + "\n", nil
 }
 
-// containerStatusMock returns the canned output of the folded container
-// status probe: "status|configImage|digest|imageRev".
-func containerStatusMock(cmd string) (string, error) {
-	return "running|gh-sr/agentic-runner:v1|sha256:0123456789abcdef|cafebabe\n", nil
-}
-
 // composeNativeStatusBatchOutput renders the batch script's answer for the
 // same healthy-runner scenario nativeStatusMock covers, one marker line per
 // instance: svc.sh-managed + systemctl active → running, version read.
@@ -58,16 +52,6 @@ func composeNativeStatusBatchOutput(count int) string {
 	var sb strings.Builder
 	for i := 1; i <= count; i++ {
 		fmt.Fprintf(&sb, "%s%d|running|%s\n", nativeStatusBatchTag, i, statusScenarioVersion)
-	}
-	return sb.String()
-}
-
-// composeContainerStatusBatchOutput renders the batch script's answer for the
-// same running-container scenario containerStatusMock covers.
-func composeContainerStatusBatchOutput(count int) string {
-	var sb strings.Builder
-	for i := 1; i <= count; i++ {
-		fmt.Fprintf(&sb, "%s%d|running|gh-sr/agentic-runner:v1|sha256:0123456789abcdef|cafebabe\n", containerStatusBatchTag, i)
 	}
 	return sb.String()
 }
@@ -138,10 +122,6 @@ func BenchmarkManagerStatusRoundTripsNative16(b *testing.B) {
 	benchmarkManagerStatusRoundTrips(b, config.RunnerModeNative, 16, false)
 }
 
-func BenchmarkManagerStatusRoundTripsContainer4(b *testing.B) {
-	benchmarkManagerStatusRoundTrips(b, config.RunnerModeContainer, 4, false)
-}
-
 func BenchmarkManagerStatusRoundTripsNative4Fallback(b *testing.B) {
 	benchmarkManagerStatusRoundTrips(b, config.RunnerModeNative, 4, true)
 }
@@ -151,33 +131,20 @@ func benchmarkManagerStatusRoundTrips(b *testing.B, mode string, count int, forc
 	runFn := statusBatchRunFn(
 		fallbackErr(forceFallback),
 		func(cmd string) (string, error) {
-			n := batchScriptRowCount(cmd)
-			if mode == config.RunnerModeContainer {
-				return composeContainerStatusBatchOutput(n), nil
-			}
-			return composeNativeStatusBatchOutput(n), nil
+			return composeNativeStatusBatchOutput(batchScriptRowCount(cmd)), nil
 		},
 		nativeStatusMock,
 	)
-	if mode == config.RunnerModeContainer {
-		runFn = statusBatchRunFn(
-			fallbackErr(forceFallback),
-			func(cmd string) (string, error) {
-				return composeContainerStatusBatchOutput(batchScriptRowCount(cmd)), nil
-			},
-			containerStatusMock,
-		)
-	}
+
 	mock := &testutil.RoundTripCounter{RunFn: runFn}
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
 	h.SetConn(mock)
 
 	rc := config.RunnerConfig{
-		Name:       "ci",
-		Repo:       "owner/repo",
-		Host:       "h",
-		Count:      count,
-		RunnerMode: mode,
+		Name:  "ci",
+		Repo:  "owner/repo",
+		Host:  "h",
+		Count: count,
 	}
 	mgr := newManager("")
 

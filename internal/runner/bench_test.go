@@ -99,51 +99,28 @@ func makeEnrichStatuses(cfg *config.Config) []RunnerStatus {
 	return out
 }
 
-// BenchmarkContainerLocalStatusImageAndRevision measures the in-process cost
-// of the combined container status script. The test (not the benchmark) is
-// the authoritative energy measurement: SSH round trips per call drop from
-// 2-3 (echo $HOME + bootstrap-failed marker + docker inspect) to exactly 1.
-// This benchmark captures the per-call CPU/alloc cost of formatting the
-// combined shell script and parsing its output, so regressions in the script
-// builder or the parser surface here.
-func BenchmarkContainerLocalStatusImageAndRevision(b *testing.B) {
-	h := host.NewHost("test", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
-	mock := &testutil.MockExecutor{Output: "running|gh-sr/agentic-runner:2.320.0|sha256:abc|deadbeef"}
-	h.SetConn(mock)
-	m := &Manager{}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, _, _ = m.containerLocalStatusImageAndRevision(h, "ci-1")
-	}
-}
-
 // BenchmarkManager_Status measures the per-RunnerConfig alloc cost of the
 // inner work of Manager.Status (mode + repo + labels + name construction),
-// with the container SSH round trip replaced by a mock that returns a
-// well-formed response. This isolates the Go-side work the optimization
+// with the SSH round trips replaced by a mock. This isolates the Go-side work the optimization
 // targets — hoisting mode, repo, and labels-join out of the per-instance
 // loop. The hot path is `internal/ops/ops.go` refreshAllOnce, which calls
 // Manager.Status once per host per 5s tick; for a 5-host × 10-instance
 // config that's 50 inner iterations per tick.
 func BenchmarkManager_Status(b *testing.B) {
 	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
-	// Mock the container status script (single h.Run call) with a running
-	// container response — covers both the bootstrap-failed marker and the
-	// docker inspect branches.
+	// Mock executor: every probe returns the same well-formed-enough line;
+	// the bench measures Go-side Status work, not parse success.
 	mock := &testutil.MockExecutor{
-		Output: "running|gh-sr/agentic-runner:2.320.0|sha256:abc|deadbeef",
+		Output: "running|2.320.0",
 	}
 	h.SetConn(mock)
 	m := newManager("dev")
 	rc := config.RunnerConfig{
-		Name:       "ci",
-		Repo:       "o/r",
-		Host:       "h",
-		Count:      10,
-		Labels:     []string{"self-hosted", "Linux", "X64"},
-		Profile:    "agentic",
-		RunnerMode: "container",
+		Name:   "ci",
+		Repo:   "o/r",
+		Host:   "h",
+		Count:  10,
+		Labels: []string{"self-hosted", "Linux", "X64"},
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

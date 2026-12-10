@@ -26,7 +26,7 @@ go vet ./...         # Vet
 ## Architecture
 
 - `cmd/gh-sr/`     — CLI entry point
-- `internal/`     — Core packages (agentic, autostart, cache, config, doctor, editor, host, hostshell, ops, registry, runner, session, tui; support packages: diskschedule, dockerutil, fanout, hostsvc, probe, sharedcache, table, testutil)
+- `internal/`     — Core packages (autostart, config, doctor, editor, host, hostshell, ops, runner, session, tui; support packages: diskschedule, fanout, probe, table, testutil)
     - `session` — the process-assembly layer every entry point wires through (config/token/Manager resolution and their error policies); do not call `config` token/loader helpers around it.
 - `config/`       — Sample `runners.yml` only; the configuration code lives in `internal/config/`
 - `scripts/`      — Helper scripts
@@ -53,4 +53,4 @@ Tests are Go unit tests; remote host commands are faked with `testutil.MockExecu
 
 - GitHub REST calls are plain `net/http` in `internal/runner/github.go`; the token is resolved from the `gh` CLI's auth (go-gh, see `internal/config/ghauth.go`) — gh-sr never shells out to `gh`
 - `gh-sr` is a gh CLI extension binary (`gh sr`), not a library
-- Ephemeral runners are opt-in per pool: runners.yml `ephemeral: true` becomes `--ephemeral` on `config.sh` (native mode) / the `GH_SR_RUNNER_EPHEMERAL` env var read by the container entrypoint
+- Ephemeral runners are opt-in per pool: runners.yml `ephemeral: true` becomes `--ephemeral` on `config.sh`

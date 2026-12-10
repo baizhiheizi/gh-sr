@@ -85,7 +85,7 @@ func formatConfig(cfg *config.Config) string {
 		b.WriteString("  count=")
 		b.WriteString(strconv.Itoa(r.Count))
 		b.WriteString("  mode=")
-		b.WriteString(r.EffectiveRunnerMode())
+		b.WriteString(config.RunnerModeNative)
 		b.WriteString("  labels=[")
 		b.WriteString(strings.Join(r.Labels, ", "))
 		b.WriteByte(']')
@@ -109,19 +109,6 @@ func formatGitHubStatus(s runner.RunnerStatus) string {
 		return "busy"
 	}
 	return s.Remote
-}
-
-func colorizeImageBuild(cell string) string {
-	switch {
-	case strings.HasPrefix(cell, "ok"):
-		return statusOnline.Render(cell)
-	case strings.HasPrefix(cell, "stale"):
-		return statusStopped.Render(cell)
-	case cell == "?":
-		return statusUnknown.Render(cell)
-	default:
-		return cell
-	}
 }
 
 func colorizeLocalStatus(status string) string {

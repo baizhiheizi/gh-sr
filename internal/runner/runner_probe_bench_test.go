@@ -8,44 +8,6 @@ import (
 	"github.com/an-lee/gh-sr/internal/testutil"
 )
 
-// BenchmarkProbeDinDContainerReadiness measures the in-process parser cost of
-// the combined inner-dockerd + .runner probe. The probe runs once per Status
-// tick per container-mode instance, so reducing its per-call allocations flows
-// directly into Manager.Status. Mock output mirrors the production "running
-// + inner dockerd up + registered" case (TestProbeDinDContainerReadiness_RunningHealthy).
-func BenchmarkProbeDinDContainerReadiness(b *testing.B) {
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
-	h.SetConn(&testutil.MockExecutor{
-		Output: "running\ndockerd-ok\nok\n",
-	})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, err := probeDinDContainerReadiness(h, "gh-sr-x")
-		if err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
-// BenchmarkProbeDinDContainerReadiness_InnerDown mirrors the
-// "running + inner dockerd down + .runner missing" case. Both probes report
-// `no`, exercising the switch's default branches.
-func BenchmarkProbeDinDContainerReadiness_InnerDown(b *testing.B) {
-	h := host.NewHost("h", config.HostConfig{OS: "linux", Arch: "amd64", Addr: "local"})
-	h.SetConn(&testutil.MockExecutor{
-		Output: "running\nno\nno\n",
-	})
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		_, err := probeDinDContainerReadiness(h, "gh-sr-x")
-		if err != nil {
-			b.Fatal(err)
-		}
-	}
-}
-
 // BenchmarkLinuxInstanceProbe measures the parser cost of the combined
 // svc.sh + systemd unit + .runner-version probe. Called once per Status
 // tick per native Linux instance. Mock output mirrors the typical "svc.sh

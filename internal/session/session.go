@@ -41,8 +41,7 @@ type Session struct {
 	// aborting. The pair mirrors config.LoadFromPath's contract.
 	Config    *config.Config
 	ConfigErr error
-	// GhSrVersion is the CLI version stamp (Makefile -X main.version) the
-	// Manager needs for container image revision and Docker image labels.
+	// GhSrVersion is the CLI version stamp (Makefile -X main.version).
 	GhSrVersion string
 
 	token    string
@@ -108,7 +107,6 @@ func (s *Session) Manager(w io.Writer) (*runner.Manager, error) {
 	}
 	m := runner.NewManagerFromConfig(tok, s.Config)
 	m.Out = w
-	m.GhSrVersion = s.GhSrVersion
 	return m, nil
 }
 
@@ -116,17 +114,16 @@ func (s *Session) Manager(w io.Writer) (*runner.Manager, error) {
 // goes through here — no call site re-assembles the individual fields by
 // hand, which is what let three entry points drift into three different
 // token-error policies.
-func (s *Session) DoctorInput(filterHost, filterRepo string, strict, checkLockfiles bool) doctor.RunInput {
+func (s *Session) DoctorInput(filterHost, filterRepo string, strict bool) doctor.RunInput {
 	return doctor.RunInput{
-		ConfigPath:     s.ConfigPath,
-		EnvPath:        s.EnvPath,
-		Config:         s.Config,
-		ConfigErr:      s.ConfigErr,
-		GitHub:         s.GitHub(),
-		FilterHost:     filterHost,
-		FilterRepo:     filterRepo,
-		Strict:         strict,
-		CheckLockfiles: checkLockfiles,
+		ConfigPath: s.ConfigPath,
+		EnvPath:    s.EnvPath,
+		Config:     s.Config,
+		ConfigErr:  s.ConfigErr,
+		GitHub:     s.GitHub(),
+		FilterHost: filterHost,
+		FilterRepo: filterRepo,
+		Strict:     strict,
 	}
 }
 
@@ -134,10 +131,10 @@ func (s *Session) DoctorInput(filterHost, filterRepo string, strict, checkLockfi
 // config, runs `gh sr setup` to attempt fixes, re-runs doctor, and returns
 // the process exit code. The loop itself is doctorFixLoop (unit tested with
 // injected steps); this wiring is the only untested shell.
-func DoctorFix(w io.Writer, s *Session, fix bool, filterHost, filterRepo string, strict, checkLockfiles bool) int {
+func DoctorFix(w io.Writer, s *Session, fix bool, filterHost, filterRepo string, strict bool) int {
 	return doctorFixLoop(w, strict, s.ConfigErr == nil, fix,
 		func() doctor.Result {
-			return doctor.Run(w, s.DoctorInput(filterHost, filterRepo, strict, checkLockfiles))
+			return doctor.Run(w, s.DoctorInput(filterHost, filterRepo, strict))
 		},
 		func() error {
 			mgr, err := s.Manager(w)

@@ -29,7 +29,6 @@ runners:
     host: vps-1
     count: 4
     labels: [self-hosted, Linux, X64]
-    runner_mode: container
 ```
 
 Add via CLI:

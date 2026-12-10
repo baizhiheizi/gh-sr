@@ -35,7 +35,6 @@ type diskMockOpts struct {
 	totalBytes int64
 	workBytes  int64
 	tempBytes  int64
-	dockerBts  int64
 
 	diskDirs []string
 }
@@ -76,10 +75,10 @@ func batchInstancesFromScript(cmd string) []string {
 // batchOutputFor emits the tab-separated batch-line shape that
 // dirSizesBatchPOSIX's Go-side parser expects. One line per instance,
 // all populated with the configured sizes.
-func batchOutputFor(insts []string, total, work, temp, docker int64) string {
+func batchOutputFor(insts []string, total, work, temp int64) string {
 	var b strings.Builder
 	for _, inst := range insts {
-		fmt.Fprintf(&b, "%s\t%d\t%d\t%d\t%d\n", inst, total, work, temp, docker)
+		fmt.Fprintf(&b, "%s\t%d\t%d\t%d\t-1\n", inst, total, work, temp)
 	}
 	return b.String()
 }
@@ -90,9 +89,9 @@ func newDiskMock(d diskMockOpts) *testutil.MockExecutor {
 			switch {
 			case strings.Contains(cmd, "for inst in"):
 				// Batch disk-usage script (dirSizesBatchPOSIX).
-				return batchOutputFor(batchInstancesFromScript(cmd), d.totalBytes, d.workBytes, d.tempBytes, d.dockerBts), nil
+				return batchOutputFor(batchInstancesFromScript(cmd), d.totalBytes, d.workBytes, d.tempBytes), nil
 			case strings.Contains(cmd, "du --max-depth") || strings.Contains(cmd, "du -d 1"):
-				return fmt.Sprintf("%d %d %d %d\n", d.totalBytes, d.workBytes, d.tempBytes, d.dockerBts), nil
+				return fmt.Sprintf("%d %d %d\n", d.totalBytes, d.workBytes, d.tempBytes), nil
 			case strings.Contains(cmd, `ls -1 "$HOME/.gh-sr/runners"`):
 				return strings.Join(d.diskDirs, "\n") + "\n", nil
 			case strings.Contains(cmd, "clear_one"):
@@ -213,7 +212,6 @@ func TestCollectDiskUsage_SingleHostSingleRunner(t *testing.T) {
 			totalBytes: 10 * 1024 * 1024,
 			workBytes:  4 * 1024 * 1024,
 			tempBytes:  2 * 1024 * 1024,
-			dockerBts:  1 * 1024 * 1024,
 		}),
 	})
 
@@ -251,12 +249,9 @@ func TestCollectDiskUsage_SingleHostSingleRunner(t *testing.T) {
 	if e.TempBytes != 2*1024*1024 {
 		t.Errorf("TempBytes = %d, want %d", e.TempBytes, 2*1024*1024)
 	}
-	if e.DockerDataBytes != 1*1024*1024 {
-		t.Errorf("DockerDataBytes = %d, want %d", e.DockerDataBytes, 1*1024*1024)
-	}
-	// Other = total - work - temp - docker = 3MiB.
-	if e.OtherBytes != 3*1024*1024 {
-		t.Errorf("OtherBytes = %d, want %d", e.OtherBytes, 3*1024*1024)
+	// Other = total - work - temp = 4MiB.
+	if e.OtherBytes != 4*1024*1024 {
+		t.Errorf("OtherBytes = %d, want %d", e.OtherBytes, 4*1024*1024)
 	}
 }
 
@@ -785,7 +780,7 @@ func TestCollectDiskUsage_SingleHostBatchSshRoundTrip(t *testing.T) {
 				// Emit one line per requested instance with a recognisable
 				// size so we can assert the per-instance mapping worked.
 				insts := batchInstancesFromScript(cmd)
-				return batchOutputFor(insts, 1024, 256, 64, 16), nil
+				return batchOutputFor(insts, 1024, 256, 64), nil
 			case strings.Contains(cmd, "du --max-depth") || strings.Contains(cmd, "du -d 1"):
 				duCalls++
 				return "0 0 0 0\n", nil
@@ -846,7 +841,7 @@ func TestCollectDiskUsage_MultiHostBatchSshRoundTrip(t *testing.T) {
 				case strings.Contains(cmd, "for inst in"):
 					batch++
 					insts := batchInstancesFromScript(cmd)
-					return batchOutputFor(insts, 100, 0, 0, 0), nil
+					return batchOutputFor(insts, 100, 0, 0), nil
 				case strings.Contains(cmd, `ls -1 "$HOME/.gh-sr/runners"`):
 					list++
 					// Match the configured instances exactly (RunnerConfig.Name
@@ -900,127 +895,5 @@ func TestCollectDiskUsage_MultiHostBatchSshRoundTrip(t *testing.T) {
 	}
 	if *b1 != 1 || *b2 != 1 || *b3 != 1 {
 		t.Errorf("per-host batch counts: h1=%d h2=%d h3=%d, want 1 each", *b1, *b2, *b3)
-	}
-}
-
-// TestPruneDisk_BusyContainerRunnerStillSweeps pins the busy branch at the
-// orchestrator level: a container-mode runner whose GitHub status is busy
-// is skipped for _work/_temp (no clear_one round-trip) but still gets the
-// inner-Docker garbage sweep, and the sweep action line is printed before
-// the skipped line.
-func TestPruneDisk_BusyContainerRunnerStillSweeps(t *testing.T) {
-	t.Parallel()
-	var clearCalls, sweepCalls int
-	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, "clear_one") {
-			clearCalls++
-		}
-		if strings.Contains(cmd, "list_dangling") {
-			sweepCalls++
-			return "ghsr-swept-volumes=4936\n", nil
-		}
-		return "", nil
-	}}
-	installMockConnectHost(t, map[string]host.Executor{"h1": mock})
-
-	cfg := cfgWithLocalHost("h1")
-	cfg.Runners = []config.RunnerConfig{{Name: "ag", Host: "h1", Repo: "o/r", Count: 1, Profile: "agentic"}}
-	rows := map[string][]runner.GitHubRunner{"repo|o/r": {{Name: "ag-1", OS: "linux", Status: "online", Busy: true}}}
-	ts := newCollectStatusHTTPServer(t, rows)
-	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
-
-	var buf bytes.Buffer
-	results, err := PruneDisk(&buf, cfg, mgr, "", "", nil, DiskPruneOptions{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(results) != 1 {
-		t.Fatalf("expected 1 result, got %d: %+v", len(results), results)
-	}
-	if !results[0].Skipped || results[0].Reason != "busy" {
-		t.Fatalf("busy runner must be skipped for _work/_temp: %+v", results[0])
-	}
-	if len(results[0].Actions) != 1 || !strings.Contains(results[0].Actions[0], "sweep 4936 dangling anonymous volume(s)") {
-		t.Fatalf("expected the sweep action on the busy runner: %+v", results[0])
-	}
-	if clearCalls != 0 || sweepCalls != 1 {
-		t.Fatalf("want 0 clear / 1 sweep round-trips, got clear=%d sweep=%d", clearCalls, sweepCalls)
-	}
-	out := buf.String()
-	sweepIdx := strings.Index(out, "sweep 4936")
-	skipIdx := strings.Index(out, "skipped (busy)")
-	if sweepIdx < 0 || skipIdx < 0 || sweepIdx > skipIdx {
-		t.Fatalf("sweep action must be printed before the skipped line:\n%s", out)
-	}
-}
-
-// TestPruneDisk_GitHubUnknownSweepsContainerRunner pins the status-unknown
-// safety branch for container-mode runners: the _work/_temp clear is still
-// withheld (reason "GitHub status unknown (use --force)") but the
-// inner-Docker garbage sweep runs, because it never needs an idle runner
-// and the status-unknown stretches are exactly when leaked volumes used to
-// accumulate unnoticed.
-func TestPruneDisk_GitHubUnknownSweepsContainerRunner(t *testing.T) {
-	t.Parallel()
-	var clearCalls, sweepCalls int
-	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, "clear_one") {
-			clearCalls++
-		}
-		if strings.Contains(cmd, "list_dangling") {
-			sweepCalls++
-			return "ghsr-swept-volumes=0\n", nil
-		}
-		return "", nil
-	}}
-	installMockConnectHost(t, map[string]host.Executor{"h1": mock})
-
-	cfg := cfgWithLocalHost("h1")
-	cfg.Runners = []config.RunnerConfig{{Name: "ag", Host: "h1", Repo: "o/r", Count: 1, Profile: "agentic"}}
-	ts := newDiskGitHubHTTPServer(t) // no rows → Remote="" → status unknown
-	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
-
-	var buf bytes.Buffer
-	results, err := PruneDisk(&buf, cfg, mgr, "", "", nil, DiskPruneOptions{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(results) != 1 || !results[0].Skipped || !strings.Contains(results[0].Reason, "GitHub status unknown") {
-		t.Fatalf("expected the status-unknown skip: %+v", results)
-	}
-	if len(results[0].Actions) != 1 || !strings.Contains(results[0].Actions[0], "sweep untagged images") {
-		t.Fatalf("expected the sweep action despite unknown status: %+v", results[0])
-	}
-	if clearCalls != 0 || sweepCalls != 1 {
-		t.Fatalf("want 0 clear / 1 sweep round-trips, got clear=%d sweep=%d", clearCalls, sweepCalls)
-	}
-}
-
-// TestPruneDisk_KeepVolumesOptsOut pins --keep-volumes at the orchestrator
-// level: a busy container-mode runner is skipped with no sweep round-trip.
-func TestPruneDisk_KeepVolumesOptsOut(t *testing.T) {
-	t.Parallel()
-	var sweepCalls int
-	mock := &testutil.MockExecutor{RunFn: func(cmd string) (string, error) {
-		if strings.Contains(cmd, "list_dangling") {
-			sweepCalls++
-		}
-		return "", nil
-	}}
-	installMockConnectHost(t, map[string]host.Executor{"h1": mock})
-
-	cfg := cfgWithLocalHost("h1")
-	cfg.Runners = []config.RunnerConfig{{Name: "ag", Host: "h1", Repo: "o/r", Count: 1, Profile: "agentic"}}
-	rows := map[string][]runner.GitHubRunner{"repo|o/r": {{Name: "ag-1", OS: "linux", Status: "online", Busy: true}}}
-	ts := newCollectStatusHTTPServer(t, rows)
-	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
-
-	var buf bytes.Buffer
-	results, err := PruneDisk(&buf, cfg, mgr, "", "", nil, DiskPruneOptions{KeepVolumes: true})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(results) != 1 || !results[0].Skipped || len(results[0].Actions) != 0 || sweepCalls != 0 {
-		t.Fatalf("KeepVolumes must skip the sweep: results=%+v sweepCalls=%d", results, sweepCalls)
 	}
 }

@@ -3,7 +3,6 @@ package ops
 import (
 	"bytes"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/an-lee/gh-sr/internal/config"
@@ -79,49 +78,5 @@ func TestRestart_ConnectError(t *testing.T) {
 	err := Restart(&buf, cfg, mgr, "", "", nil)
 	if !errors.Is(err, sentinel) {
 		t.Fatalf("got %v; want %v", err, sentinel)
-	}
-}
-
-// TestRebuildImage_ConnectError covers the resolveAndFilter failure branch
-// in RebuildImage (lines 877-879). Before this test the only RebuildImage
-// tests exercised the empty/all-native paths; this one pins the contract
-// that host-probe failures short-circuit before partitionRebuildTargets
-// runs. The host mock is intentionally not registered — if the orchestrator
-// tried to proceed past the probe failure, the test would fail with the
-// "no mock registered" error instead.
-func TestRebuildImage_ConnectError(t *testing.T) {
-	t.Parallel()
-
-	sentinel := errors.New("ssh dial timeout")
-	installFailingConnectHost(t, sentinel)
-
-	mgr := &runner.Manager{}
-	cfg := &config.Config{Hosts: map[string]config.HostConfig{
-		// Non-local AND missing OS/arch → triggers resolveHostInfo probe.
-		"h1": {Addr: "user@10.0.0.1"},
-	}}
-	cfg.Runners = []config.RunnerConfig{
-		{Name: "ci", Host: "h1", Repo: "o/r", RunnerMode: config.RunnerModeContainer},
-	}
-
-	var buf bytes.Buffer
-	err := RebuildImage(&buf, cfg, mgr, "", "", nil)
-	if !errors.Is(err, sentinel) {
-		t.Fatalf("got %v; want %v", err, sentinel)
-	}
-	// resolveHostInfo prints its own "Detecting ..." line BEFORE calling
-	// connectHostFn, so the detection banner is expected output even on
-	// failure. What MUST NOT appear is any post-probe output: no
-	// "Skipping" line and no "No container-mode runners" line — either
-	// would mean the orchestrator proceeded past the resolveAndFilter
-	// error, which is the regression this test catches.
-	out := buf.String()
-	if !strings.Contains(out, "Detecting OS/arch for host h1") {
-		t.Errorf("missing probe banner; got:\n%s", out)
-	}
-	for _, banned := range []string{"Skipping", "No container-mode runners"} {
-		if strings.Contains(out, banned) {
-			t.Errorf("unexpected %q after probe failure; got:\n%s", banned, out)
-		}
 	}
 }

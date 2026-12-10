@@ -87,41 +87,42 @@ gh sr up                              # auto-setup + start
 
 Then run `gh sr` on a terminal for the interactive dashboard, or use `gh sr status`, `gh sr logs <name>`, etc.
 
-## GitHub Agentic Workflows (gh-aw)
+## Multiple projects on one host
 
-To run [GitHub Agentic Workflows](https://github.github.com/gh-aw/guides/self-hosted-runners/) on your self-hosted runners, use the `agentic` profile:
-
-```yaml
-runners:
-  - name: aw-runner
-    repo: owner/repo
-    host: my-vps
-    count: 3           # 3 concurrent agentic jobs, each isolated
-    profile: agentic   # always runs in container (DinD) mode
-    cpus: "8"          # optional per-instance CPU/RAM caps (docker --cpus/--memory)
-    memory: "12g"      # bound swap pressure from one runaway job (disk I/O not capped)
-```
-
-`profile: agentic` always runs in **container mode**: each runner instance is a privileged Docker-in-Docker container with its own inner `dockerd`, network namespace, and `/tmp/gh-aw`, and every job runs from a pristine inner state (via the runner's job hooks). This is what makes multiple concurrent agentic runners stable on one machine.
-
-The image is built locally from a fork runner base (`container_runner_image.base_image`, default `ghcr.io/falcondev-oss/actions-runner:2.338.2`) and adds Docker CE, Node.js LTS, zstd, and the per-job reset hooks. The gh-aw v0.88+ sandbox is **rootless** — no `sudo`, no iptables rules: the AWF firewall runs unprivileged on the inner Docker bridge, and inner containers resolve `host.docker.internal` via `--add-host=host.docker.internal:host-gateway`. Workflows must be compiled with **gh-aw >= v0.88** (`gh aw compile`); `gh sr doctor --check-lockfiles` flags retired sudo/iptables-era lockfiles.
-
-**Workflow `services:` in the sandbox (opt-in):** under the rootless network-isolation topology the agent has no route to runner-published service ports (`host.docker.internal` is unreachable from the internal `awf-net` bridge — the documented `services:` + `docker-sudo-iptables` pattern only works on GitHub-hosted VM runners). Set `awf_service_bridge: true` on an agentic runner and gh-sr joins each job's `services:` containers to `awf-net` as trusted topology peers, so the sandboxed agent reaches them by service name over native TCP (the [gh-aw#57988](https://github.com/github/gh-aw/issues/57988) pattern):
+Every runner runs **natively** on its host: one lightweight listener process per
+instance, under `~/.gh-sr/runners/<instance>`, with its own credentials and
+`_work` directory. A single host can carry many pools for many projects:
 
 ```yaml
+hosts:
+  my-vps:
+    addr: root@10.0.0.1
+    capacity:           # optional host-wide capacity budget
+      cpu_budget_percent: 80
+      memory_reserve: "8GiB"
+      max_slots: 12
+
 runners:
-  - name: aw-runner
-    repo: owner/repo
+  - name: shared-linux          # one org pool shared by all repos in the org
+    org: my-org
     host: my-vps
-    profile: agentic
-    awf_service_bridge: true   # services: containers join awf-net per job
+    count: 6
+  - name: heavy-ci              # a heavy project gets its own pool and caps
+    repo: owner/big-app
+    host: my-vps
+    count: 2
+    cpus: "6"                   # systemd CPUQuota (Linux)
+    memory: "12g"               # systemd MemoryMax (Linux)
 ```
 
-Workflows then just declare `services:` (no port mappings) and point env at the service keys (`DATABASE_HOST: postgres`).
+Prefer one org-level shared pool with per-project labels (`runs-on` routing)
+over one repo pool per project, so idle capacity is shared across projects.
+Give each heavy project its own pool with `cpus`/`memory` caps so one
+CPU-saturating job cannot starve the others. `gh sr doctor` reports each
+host's capacity posture (slots vs cores/RAM).
 
-A **local Actions cache server** is deployed per host by default (`cache.enabled` is on), so `actions/cache` reads and writes the local host instead of round-tripping GitHub. `gh sr doctor` verifies the inner Docker, registration, rootless-sandbox hygiene, and cache wiring.
-
-For details, see the [Agentic Workflows guide](https://an-lee.github.io/gh-sr/guides/agentic-workflows/).
+Runners execute job code directly as the host user — only point them at
+repositories whose CI you trust (for example your own private projects).
 
 ## Development
 

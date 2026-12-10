@@ -15,7 +15,7 @@
 //
 // What gates: B/op, allocs/op and round-trips/op are deterministic counters
 // and fail the job. ns/op is wall-clock on a shared self-hosted runner that
-// also runs the agentic workflow fleet, so it only warns — contention
+// also runs the regular CI fleet, so it only warns — contention
 // inflates every benchmark proportionally (measured +92% on byte-identical
 // code with allocs/op flat at 0.0%), which no threshold can separate from a
 // real regression.

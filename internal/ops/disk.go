@@ -4,13 +4,10 @@ import (
 	"fmt"
 	"io"
 	"sort"
-	"strconv"
 	"strings"
 
-	"github.com/an-lee/gh-sr/internal/cache"
 	"github.com/an-lee/gh-sr/internal/config"
 	"github.com/an-lee/gh-sr/internal/host"
-	"github.com/an-lee/gh-sr/internal/registry"
 	"github.com/an-lee/gh-sr/internal/runner"
 	"github.com/an-lee/gh-sr/internal/table"
 )
@@ -37,11 +34,11 @@ func connectError(skipped []string) error {
 // DiskPruneOptions configures PruneDisk.
 type DiskPruneOptions struct {
 	DryRun         bool
-	PruneCache     bool
 	IncludeOrphans bool
-	// KeepVolumes disables the default inner-Docker garbage sweep on
-	// container-mode runners (dangling anonymous volumes + untagged images).
-	KeepVolumes bool
+	// PruneDocker also prunes the host Docker daemon's unused images and
+	// build cache once per host (job containers share the host daemon in
+	// native mode).
+	PruneDocker bool
 	// Force prunes configured instances when GitHub runner status is unknown.
 	Force bool
 }
@@ -91,7 +88,6 @@ func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filt
 	groups := groupRunnersByHost(runners)
 
 	results := fanOutHosts(w, cfg, groups, func(w io.Writer, h *host.Host, g hostGroup) ([]runner.DiskUsageEntry, error) {
-		hcfg := cfg.Hosts[g.name]
 		// Configured ∪ on-disk instances with their owning config, from the
 		// shared inventory module (one batched SSH round-trip per host
 		// replaces the 1 ListRunnerInstanceDirs + len(instances)
@@ -114,51 +110,6 @@ func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filt
 			out = append(out, entry)
 		}
 
-		// Host-level entry for the local cache server storage (Linux only —
-		// the cache container is only deployed there).
-		if s := cacheSettings(cfg); s != nil && hcfg.OS == "linux" {
-			path, bytes, mErr := cache.MeasureStorage(h, *s)
-			out = append(out, runner.DiskUsageEntry{
-				Host:       g.name,
-				Instance:   cache.ContainerName,
-				Path:       path,
-				Mode:       "cache",
-				TotalBytes: bytes,
-				Err:        mErr,
-			})
-		}
-
-		// One entry per registry mirror (Linux only — the mirror containers
-		// are only deployed there). Each mirror keeps its own storage dir, so
-		// reporting one combined total under the first mirror's path would
-		// misattribute the extra mirrors' layers.
-		if s := registrySettings(cfg); s != nil && hcfg.OS == "linux" {
-			stores, mErr := registry.MirrorStorages(h, *s)
-			if mErr != nil {
-				out = append(out, runner.DiskUsageEntry{
-					Host:     g.name,
-					Instance: registry.ContainerName,
-					Mode:     "cache",
-					Err:      mErr,
-				})
-			}
-			for _, ms := range stores {
-				out = append(out, runner.DiskUsageEntry{
-					Host:       g.name,
-					Instance:   ms.Container,
-					Path:       ms.Path,
-					Mode:       "cache",
-					TotalBytes: ms.Bytes,
-				})
-			}
-		}
-
-		// Host-level rows for the gh-sr-* Docker volumes (shared_caches and
-		// friends; Linux only). Best-effort: Docker failures surface as row
-		// errors, not a failed report.
-		if hcfg.OS == "linux" {
-			out = append(out, measureSharedVolumes(h, g.name)...)
-		}
 		return out, nil
 	})
 
@@ -207,9 +158,7 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 
 	runnerOpts := runner.PruneOptions{
 		DryRun:         opts.DryRun,
-		PruneCache:     opts.PruneCache,
 		IncludeOrphans: opts.IncludeOrphans,
-		KeepVolumes:    opts.KeepVolumes,
 	}
 
 	results := fanOutHosts(w, cfg, groups, func(w io.Writer, h *host.Host, g hostGroup) ([]runner.PruneResult, error) {
@@ -242,20 +191,16 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 					Skipped:  true,
 					Reason:   "GitHub status unknown (use --force)",
 				}
-				// The inner-Docker garbage sweep does not need an idle runner,
-				// so an unknown status must not withhold it: it is exactly the
-				// status-unknown stretches (GitHub hiccup, offline runner) during
-				// which leaked volumes used to accumulate unnoticed.
-				if action, err := mgr.SweepInnerDockerGarbage(h, rc, inst, runnerOpts); err != nil {
-					res.Err = err
-				} else if action != "" {
-					res.Actions = append(res.Actions, action)
-				}
 				out = append(out, res)
 				printPruneResult(w, res, opts.DryRun)
 				continue
 			}
 			res := mgr.PruneInstance(h, g.name, inst, rc, busy, runnerOpts)
+			out = append(out, res)
+			printPruneResult(w, res, opts.DryRun)
+		}
+		if opts.PruneDocker {
+			res := pruneHostDocker(h, g.name, opts.DryRun)
 			out = append(out, res)
 			printPruneResult(w, res, opts.DryRun)
 		}
@@ -281,6 +226,27 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 		return all, err
 	}
 	return all, nil
+}
+
+// pruneHostDocker prunes unused images and build cache on the host Docker
+// daemon (the one daemon every native job's containers share). Best-effort:
+// hosts without Docker report the skip in the action line, not an error.
+func pruneHostDocker(h *host.Host, hostName string, dryRun bool) runner.PruneResult {
+	res := runner.PruneResult{Instance: "(host docker)", Host: hostName}
+	action := "prune unused host docker images and build cache"
+	res.Actions = append(res.Actions, action)
+	if dryRun {
+		return res
+	}
+	out, err := h.Run(`if command -v docker >/dev/null 2>&1; then docker image prune -f >/dev/null 2>&1; docker builder prune -f >/dev/null 2>&1; echo pruned; else echo no-docker; fi`)
+	if err != nil {
+		res.Err = err
+		return res
+	}
+	if strings.Contains(out, "no-docker") {
+		res.Actions = []string{action + " (skipped: docker not found on host)"}
+	}
+	return res
 }
 
 func pruneResultsError(results []runner.PruneResult) error {
@@ -317,12 +283,12 @@ func printPruneResult(w io.Writer, res runner.PruneResult, dryRun bool) {
 
 // PrintDiskUsageTable prints disk usage entries to w.
 func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
-	headers := []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "DOCKER-DATA", "DANGLING-VOLS", "OTHER", "BUSY", "ORPHAN"}
+	headers := []string{"HOST", "INSTANCE", "MODE", "TOTAL", "WORK", "TEMP", "OTHER", "BUSY", "ORPHAN"}
 	rows := make([][]string, len(entries))
 	var totalBytes int64
 	for i, e := range entries {
 		if e.Err != nil {
-			rows[i] = []string{e.Host, e.Instance, e.Mode, "error", e.Err.Error(), "", "", "", "", "", ""}
+			rows[i] = []string{e.Host, e.Instance, e.Mode, "error", e.Err.Error(), "", "", "", ""}
 			continue
 		}
 		totalBytes += e.TotalBytes
@@ -336,12 +302,6 @@ func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
 		if e.Orphan {
 			orphan = "yes"
 		}
-		// Native runners have no inner Docker; only container-mode rows carry
-		// a dangling anonymous volume count.
-		dangling := "-"
-		if e.Mode != "native" {
-			dangling = strconv.FormatInt(e.DanglingVolumes, 10)
-		}
 		rows[i] = []string{
 			e.Host,
 			e.Instance,
@@ -349,8 +309,6 @@ func PrintDiskUsageTable(w io.Writer, entries []runner.DiskUsageEntry) {
 			runner.FormatBytesHuman(e.TotalBytes),
 			runner.FormatBytesHuman(e.WorkBytes),
 			runner.FormatBytesHuman(e.TempBytes),
-			runner.FormatBytesHuman(e.DockerDataBytes),
-			dangling,
 			runner.FormatBytesHuman(e.OtherBytes),
 			busy,
 			orphan,

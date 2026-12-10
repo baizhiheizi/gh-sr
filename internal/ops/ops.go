@@ -218,9 +218,6 @@ func setupHost(w io.Writer, cfg *config.Config, mgr *runner.Manager, rc config.R
 		return err
 	}
 	defer h.Close()
-	if err := ensureContainerServices(w, h, rc, cacheSettings(cfg), registrySettings(cfg)); err != nil {
-		return err
-	}
 	return mgr.Setup(h, rc)
 }
 
@@ -234,25 +231,14 @@ func Up(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filter
 	if err != nil {
 		return err
 	}
-	cacheSet := cacheSettings(cfg)
-	registrySet := registrySettings(cfg)
 	err = runPerHostParallel(w, cfg, runners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
-		if err := ensureContainerServices(w, h, rc, cacheSet, registrySet); err != nil {
-			return err
-		}
 		fmt.Fprintf(w, "Starting %s on %s...\n", rc.Name, rc.Host)
 		if err := mgr.EnsureSetup(h, rc); err != nil {
 			return err
 		}
 		return mgr.Start(h, rc)
 	})
-	if err != nil {
-		return err
-	}
-	// Best-effort prefetch pass once every container is up: registry_mirror
-	// .prefetch images are pulled once per host and loaded into the runners'
-	// inner dockerds (no-op without prefetch entries).
-	return syncPrefetchAfterStart(w, cfg, runners)
+	return err
 }
 
 // Down stops runners.
@@ -288,56 +274,6 @@ func Restart(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, f
 	})
 }
 
-// partitionRebuildTargets splits runners into container-mode targets vs native rows (skipped by rebuild).
-func partitionRebuildTargets(runners []config.RunnerConfig) (container []config.RunnerConfig, skipped []config.RunnerConfig) {
-	for _, rc := range runners {
-		if rc.IsContainerMode() {
-			container = append(container, rc)
-		} else {
-			skipped = append(skipped, rc)
-		}
-	}
-	return container, skipped
-}
-
-// RebuildImage rebuilds the container runner Docker image for container-mode
-// runners (agentic or not), recreates the containers (preserving state), and
-// starts them. Native-mode runners in the selection are skipped (logged); only
-// container-mode runners are rebuilt.
-func RebuildImage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) error {
-	runners, err := resolveAndFilter(w, cfg, filterHost, filterRepo, nameArgs)
-	if err != nil {
-		return err
-	}
-	containerRunners, skipped := partitionRebuildTargets(runners)
-	for _, rc := range skipped {
-		fmt.Fprintf(w, "Skipping %s (runner_mode: native); gh sr rebuild applies only to runner_mode: container\n", rc.Name)
-	}
-	if len(containerRunners) == 0 {
-		fmt.Fprintln(w, "No container-mode runners to rebuild.")
-		return nil
-	}
-	cacheSet := cacheSettings(cfg)
-	registrySet := registrySettings(cfg)
-	err = runPerHostParallel(w, cfg, containerRunners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
-		// Every runner here is container-mode (partitionRebuildTargets
-		// filtered the list), so the guard inside
-		// ensureContainerServices is a no-op here.
-		if err := ensureContainerServices(w, h, rc, cacheSet, registrySet); err != nil {
-			return err
-		}
-		fmt.Fprintf(w, "Rebuilding image for %s on %s...\n", rc.Name, rc.Host)
-		return mgr.RebuildImage(h, rc)
-	})
-	if err != nil {
-		return err
-	}
-	// Rebuild recreated every container — the inner image stores are empty
-	// again. Prefetch repopulates them from one host-side pull per image
-	// (no-op without registry_mirror.prefetch entries).
-	return syncPrefetchAfterStart(w, cfg, containerRunners)
-}
-
 // Update removes, sets up, and starts runners again.
 //
 // Runners are grouped by host so that each host requires only one SSH connection.
@@ -348,12 +284,7 @@ func Update(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, fi
 	if err != nil {
 		return err
 	}
-	cacheSet := cacheSettings(cfg)
-	registrySet := registrySettings(cfg)
 	if err := runPerHostParallel(w, cfg, runners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
-		if err := ensureContainerServices(w, h, rc, cacheSet, registrySet); err != nil {
-			return err
-		}
 		fmt.Fprintf(w, "Updating %s on %s...\n", rc.Name, rc.Host)
 		_ = mgr.Remove(h, rc)
 		if err := mgr.Setup(h, rc); err != nil {
@@ -361,9 +292,6 @@ func Update(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, fi
 		}
 		return mgr.Start(h, rc)
 	}); err != nil {
-		return err
-	}
-	if err := syncPrefetchAfterStart(w, cfg, runners); err != nil {
 		return err
 	}
 
@@ -423,12 +351,8 @@ func removeHost(w io.Writer, cfg *config.Config, mgr *runner.Manager, cfgPath st
 // All host groups are queried concurrently, reducing wall-clock time from
 // O(N_hosts × SSH_latency) to O(SSH_latency) for multi-host configurations.
 func CollectStatus(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) ([]runner.RunnerStatus, error) {
-	// Mirror the Setup/Start/Stop/Remove orchestrators: status needs the same
-	// image-revision inputs (CLI version, extra apt packages) as the build, or
-	// it computes a "stale" build fingerprint that disagrees with the one
-	// stamped on the running image. Without this call ContainerImageExtraApt
-	// is nil and every container with `container_runner_image.extra_apt_packages`
-	// reports "stale" indefinitely even when the layout actually matches.
+	// Mirror the Setup/Start/Stop/Remove orchestrators: one host connection
+	// per host group, groups fanned out concurrently.
 	runners, err := resolveAndFilter(w, cfg, filterHost, filterRepo, nameArgs)
 	if err != nil {
 		return nil, err
@@ -457,12 +381,12 @@ func CollectStatus(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterH
 			for _, rc := range groups[i].runners {
 				for _, name := range rc.InstanceNames() {
 					allStatuses = append(allStatuses, runner.RunnerStatus{
-						Instance:            name,
-						Host:                rc.Host,
-						Repo:                rc.DisplayTarget(),
-						Mode:                "native",
-						Local:               "unreachable",
-						ContainerImageBuild: "-",
+						Instance: name,
+						Host:     rc.Host,
+						Repo:     rc.DisplayTarget(),
+						Mode:     "native",
+						Local:    "unreachable",
+						Version:  "-",
 					})
 				}
 			}

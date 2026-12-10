@@ -1,18 +1,13 @@
 package runner
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"sort"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/an-lee/gh-sr/internal/fanout"
 )
 
 // defaultRequestTimeout bounds every request on the default client. Without it
@@ -188,95 +183,6 @@ func (g *GitHubClient) deleteRunnerScoped(scope, target string, runnerID int64) 
 		return fmt.Errorf("delete runner %d: HTTP %d: %s", runnerID, resp.StatusCode, string(body))
 	}
 	return nil
-}
-
-// LockWorkflow is one compiled gh-aw workflow file (*.lock.yml) fetched from a
-// repository's .github/workflows directory.
-type LockWorkflow struct {
-	Name    string
-	Content string
-}
-
-type contentsEntry struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
-}
-
-type contentsFile struct {
-	Name     string `json:"name"`
-	Content  string `json:"content"`
-	Encoding string `json:"encoding"`
-}
-
-// fetchedLock pairs one decoded lock workflow with its per-file error so the
-// fan-out can collect both without sharing mutable state.
-type fetchedLock struct {
-	wf  LockWorkflow
-	err error
-}
-
-// ListLockWorkflows returns up to limit *.lock.yml files from the repo's
-// .github/workflows directory (alphabetical order, truncated at limit). File
-// contents are fetched concurrently — one round trip per file would otherwise
-// dominate the doctor's --check-lockfiles wall time — and returned in name
-// order. On failure the lowest-indexed file's error is reported, matching the
-// sequential fail-fast order this replaced.
-func (g *GitHubClient) ListLockWorkflows(repo string, limit int) ([]LockWorkflow, error) {
-	listURL := fmt.Sprintf("%s/repos/%s/contents/.github/workflows", g.apiBase, repo)
-	body, err := g.get(listURL)
-	if err != nil {
-		return nil, fmt.Errorf("listing .github/workflows for %s: %w", repo, err)
-	}
-	var entries []contentsEntry
-	if err := json.Unmarshal(body, &entries); err != nil {
-		return nil, fmt.Errorf("parsing workflows listing for %s: %w", repo, err)
-	}
-	var names []string
-	for _, e := range entries {
-		if e.Type == "file" && strings.HasSuffix(e.Name, ".lock.yml") {
-			names = append(names, e.Name)
-		}
-	}
-	sort.Strings(names)
-	if len(names) > limit {
-		names = names[:limit]
-	}
-
-	fetched := fanout.Indexed(names, func(_ int, name string) fetchedLock {
-		wf, err := g.fetchLockWorkflow(repo, name)
-		return fetchedLock{wf: wf, err: err}
-	})
-	out := make([]LockWorkflow, 0, len(names))
-	for _, f := range fetched {
-		if f.err != nil {
-			return nil, f.err
-		}
-		out = append(out, f.wf)
-	}
-	return out, nil
-}
-
-// fetchLockWorkflow fetches and decodes one .lock.yml file from the repo's
-// .github/workflows directory.
-func (g *GitHubClient) fetchLockWorkflow(repo, name string) (LockWorkflow, error) {
-	fileURL := fmt.Sprintf("%s/repos/%s/contents/.github/workflows/%s", g.apiBase, repo, url.PathEscape(name))
-	fb, err := g.get(fileURL)
-	if err != nil {
-		return LockWorkflow{}, fmt.Errorf("fetching %s in %s: %w", name, repo, err)
-	}
-	var f contentsFile
-	if err := json.Unmarshal(fb, &f); err != nil {
-		return LockWorkflow{}, fmt.Errorf("parsing %s in %s: %w", name, repo, err)
-	}
-	content := f.Content
-	if f.Encoding == "base64" {
-		dec, derr := base64.StdEncoding.DecodeString(strings.ReplaceAll(content, "\n", ""))
-		if derr != nil {
-			return LockWorkflow{}, fmt.Errorf("decoding %s in %s: %w", name, repo, derr)
-		}
-		content = string(dec)
-	}
-	return LockWorkflow{Name: name, Content: content}, nil
 }
 
 func (g *GitHubClient) GetLatestRunnerVersion() (string, error) {

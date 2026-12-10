@@ -18,10 +18,6 @@ func ServiceInstall(w io.Writer, cfg *config.Config, filterHost, filterRepo stri
 	}
 	return runPerHostParallel(w, cfg, runners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
 		hcfg := cfg.Hosts[rc.Host]
-		if rc.IsContainerMode() {
-			fmt.Fprintf(w, "Skipping autostart for %s on %s (runner_mode: container; containers use --restart on-failure with bootstrap retry cap)\n", rc.Name, rc.Host)
-			return nil
-		}
 		if system && hcfg.OS != "linux" {
 			return fmt.Errorf("--system applies only to Linux hosts (host %q is %s)", rc.Host, hcfg.OS)
 		}
@@ -34,7 +30,7 @@ func ServiceInstall(w io.Writer, cfg *config.Config, filterHost, filterRepo stri
 			if !ok {
 				return fmt.Errorf("%s: runner not configured on host; run: gh sr setup %s", inst, rc.Name)
 			}
-			if err := autostart.Install(h, inst, autostart.InstallOpts{System: system}); err != nil {
+			if err := autostart.Install(h, inst, autostart.InstallOpts{System: system, CPUs: rc.CPUs, Memory: rc.Memory}); err != nil {
 				return fmt.Errorf("%s: %w", inst, err)
 			}
 			fmt.Fprintf(w, "  %s: autostart installed\n", inst)
@@ -51,10 +47,6 @@ func ServiceUninstall(w io.Writer, cfg *config.Config, filterHost, filterRepo st
 	}
 	return runPerHostParallel(w, cfg, runners, func(w io.Writer, h *host.Host, rc config.RunnerConfig) error {
 		hcfg := cfg.Hosts[rc.Host]
-		if rc.IsContainerMode() {
-			fmt.Fprintf(w, "Skipping autostart removal for %s on %s (runner_mode: container)\n", rc.Name, rc.Host)
-			return nil
-		}
 		writeHostBanner(w, fmt.Sprintf("Removing autostart for %s on %s", rc.Name, rc.Host), hcfg.Addr)
 		for _, inst := range rc.InstanceNames() {
 			kind, err := autostart.Detect(h, inst)
