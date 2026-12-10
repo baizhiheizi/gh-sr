@@ -600,21 +600,8 @@ func (m *dashboardModel) updateGlobalMenu(key string) tea.Cmd {
 			return tea.ExecProcess(editor.Command(p), func(err error) tea.Msg {
 				return editorDoneMsg{err: err}
 			})
-		case 7:
-			m.filterHostChoices = m.sortedHostNames()
-			m.menuCursor = 0
-			m.panel = panelFilterHost
-		case 8:
-			m.filterRepoChoices = m.sortedRepoNames()
-			m.menuCursor = 0
-			m.panel = panelFilterRepo
-		case 9:
-			m.tuiHostFilter = ""
-			m.tuiRepoFilter = ""
-			m.panel = panelMain
-			m.menuCursor = 0
-			m.loading = true
-			return m.refreshCmd()
+		case 7, 8, 9:
+			return m.filterMenuAction(m.menuCursor - 7)
 		}
 	}
 	return nil
@@ -647,29 +634,41 @@ func (m *dashboardModel) menuNavigate(key string, n int) bool {
 	return true
 }
 
+// filterMenuAction implements the three enter actions shared by the
+// global menu (cases 7-9) and the filter panel (updateFilterMenu, cases
+// 0-2): open the host-filter choices panel, open the repo-filter choices
+// panel, or clear both filters, return to main, and refresh. Shared via
+// this dispatcher — mirroring the menuNavigate / updateFilterList
+// extractions — so the two entry points cannot drift. Only the clear
+// action returns a refresh command.
+func (m *dashboardModel) filterMenuAction(idx int) tea.Cmd {
+	switch idx {
+	case 0:
+		m.filterHostChoices = m.sortedHostNames()
+		m.menuCursor = 0
+		m.panel = panelFilterHost
+	case 1:
+		m.filterRepoChoices = m.sortedRepoNames()
+		m.menuCursor = 0
+		m.panel = panelFilterRepo
+	case 2:
+		m.tuiHostFilter = ""
+		m.tuiRepoFilter = ""
+		m.panel = panelMain
+		m.menuCursor = 0
+		m.loading = true
+		return m.refreshCmd()
+	}
+	return nil
+}
+
 func (m *dashboardModel) updateFilterMenu(key string) tea.Cmd {
 	if m.menuNavigate(key, len(filterMenuLabels)) {
 		return nil
 	}
 	switch key {
 	case "enter":
-		switch m.menuCursor {
-		case 0:
-			m.filterHostChoices = m.sortedHostNames()
-			m.menuCursor = 0
-			m.panel = panelFilterHost
-		case 1:
-			m.filterRepoChoices = m.sortedRepoNames()
-			m.menuCursor = 0
-			m.panel = panelFilterRepo
-		case 2:
-			m.tuiHostFilter = ""
-			m.tuiRepoFilter = ""
-			m.panel = panelMain
-			m.menuCursor = 0
-			m.loading = true
-			return m.refreshCmd()
-		}
+		return m.filterMenuAction(m.menuCursor)
 	}
 	return nil
 }
