@@ -147,6 +147,29 @@ func fanOutHosts[T any](
 	return fanOutHostsCore(w, cfg, groups, true, fn)
 }
 
+// foldFanoutResults flattens fanOutHosts results whose per-host value is a
+// slice into one slice, in group order. It owns the historical disk
+// contract previously duplicated by CollectDiskUsage and PruneDisk: when
+// w != nil, unreachable hosts surface as an aggregated connect error;
+// nil-writer callers instead get partial results (the skip list was only
+// populated when a writer was attached). The first per-host fn error, in
+// group order, aborts the fold.
+func foldFanoutResults[E any](w io.Writer, results []fanoutResult[[]E]) ([]E, error) {
+	if w != nil {
+		if skipped := skippedHosts(results); len(skipped) > 0 {
+			return nil, connectError(skipped)
+		}
+	}
+	var all []E
+	for _, r := range results {
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		all = append(all, r.Val...)
+	}
+	return all, nil
+}
+
 // runPerHostParallel groups runners by host and executes fn for each runner
 // concurrently across hosts. Within each host group runners are processed
 // sequentially on a single SSH connection (O(N_hosts) connections, not

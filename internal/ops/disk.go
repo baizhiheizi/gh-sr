@@ -70,22 +70,33 @@ func diskStatusMapsFrom(statuses []runner.RunnerStatus) diskStatusMaps {
 	return m
 }
 
-// CollectDiskUsage gathers disk usage for configured and orphan runner directories.
-func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) ([]runner.DiskUsageEntry, error) {
+// planDiskFanout resolves the filtered runners, refreshes their GitHub
+// status, and groups them by host — the shared prologue of CollectDiskUsage
+// and PruneDisk. Keeping it in one place makes the filtering contract, the
+// "no runners matching" error, and the status-map construction impossible
+// to drift between the two disk paths.
+func planDiskFanout(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) (diskStatusMaps, []hostGroup, error) {
 	runners, err := resolveAndFilter(w, cfg, filterHost, filterRepo, nameArgs)
 	if err != nil {
-		return nil, err
+		return diskStatusMaps{}, nil, err
 	}
 	if len(runners) == 0 {
-		return nil, fmt.Errorf("no runners matching the given filters")
+		return diskStatusMaps{}, nil, fmt.Errorf("no runners matching the given filters")
 	}
 
 	statuses, err := CollectStatus(w, cfg, mgr, filterHost, filterRepo, nameArgs)
 	if err != nil {
+		return diskStatusMaps{}, nil, err
+	}
+	return diskStatusMapsFrom(statuses), groupRunnersByHost(runners), nil
+}
+
+// CollectDiskUsage gathers disk usage for configured and orphan runner directories.
+func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string) ([]runner.DiskUsageEntry, error) {
+	statusMaps, groups, err := planDiskFanout(w, cfg, mgr, filterHost, filterRepo, nameArgs)
+	if err != nil {
 		return nil, err
 	}
-	statusMaps := diskStatusMapsFrom(statuses)
-	groups := groupRunnersByHost(runners)
 
 	results := fanOutHosts(w, cfg, groups, func(w io.Writer, h *host.Host, g hostGroup) ([]runner.DiskUsageEntry, error) {
 		// Configured ∪ on-disk instances with their owning config, from the
@@ -113,21 +124,9 @@ func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filt
 		return out, nil
 	})
 
-	if w != nil {
-		// Historical contract: the skip list was only populated when a writer
-		// was attached, so nil-writer callers get partial results instead of
-		// an aggregated connect error. Preserve that gate.
-		if skipped := skippedHosts(results); len(skipped) > 0 {
-			return nil, connectError(skipped)
-		}
-	}
-
-	var all []runner.DiskUsageEntry
-	for _, r := range results {
-		if r.Err != nil {
-			return nil, r.Err
-		}
-		all = append(all, r.Val...)
+	all, err := foldFanoutResults(w, results)
+	if err != nil {
+		return nil, err
 	}
 
 	sort.Slice(all, func(i, j int) bool {
@@ -141,20 +140,10 @@ func CollectDiskUsage(w io.Writer, cfg *config.Config, mgr *runner.Manager, filt
 
 // PruneDisk reclaims disk space on idle runner instances.
 func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, filterRepo string, nameArgs []string, opts DiskPruneOptions) ([]runner.PruneResult, error) {
-	runners, err := resolveAndFilter(w, cfg, filterHost, filterRepo, nameArgs)
+	statusMaps, groups, err := planDiskFanout(w, cfg, mgr, filterHost, filterRepo, nameArgs)
 	if err != nil {
 		return nil, err
 	}
-	if len(runners) == 0 {
-		return nil, fmt.Errorf("no runners matching the given filters")
-	}
-
-	statuses, err := CollectStatus(w, cfg, mgr, filterHost, filterRepo, nameArgs)
-	if err != nil {
-		return nil, err
-	}
-	statusMaps := diskStatusMapsFrom(statuses)
-	groups := groupRunnersByHost(runners)
 
 	runnerOpts := runner.PruneOptions{
 		DryRun:         opts.DryRun,
@@ -207,20 +196,9 @@ func PruneDisk(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost,
 		return out, nil
 	})
 
-	if w != nil {
-		// See CollectDiskUsage: nil-writer callers skip the aggregated
-		// connect error (pre-existing contract).
-		if skipped := skippedHosts(results); len(skipped) > 0 {
-			return nil, connectError(skipped)
-		}
-	}
-
-	var all []runner.PruneResult
-	for _, r := range results {
-		if r.Err != nil {
-			return nil, r.Err
-		}
-		all = append(all, r.Val...)
+	all, err := foldFanoutResults(w, results)
+	if err != nil {
+		return nil, err
 	}
 	if err := pruneResultsError(all); err != nil {
 		return all, err

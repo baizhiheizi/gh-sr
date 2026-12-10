@@ -237,9 +237,12 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 	} else {
 		lblBuf = make([]byte, 0, 256)
 	}
-	// No closure here on purpose: a func literal capturing these locals would
-	// heap-allocate the captured set (a measurable alloc/op on the Status
-	// benchmarks); the two row loops inline the two-line branch instead.
+	// The batch and fallback loops build each row through statusRow below
+	// (a plain function taking the hoisted values explicitly, not a closure
+	// capturing them — a func literal would heap-allocate the captured set,
+	// a measurable alloc/op on the Status benchmarks). Sharing that one
+	// constructor makes the fallback-preserves-pre-batch-behaviour promise
+	// structural instead of enforced by keeping two copies in sync.
 
 	names := rc.InstanceNames()
 	statuses := make([]RunnerStatus, 0, len(names))
@@ -258,17 +261,8 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 
 	if batchOK {
 		for i, name := range names {
-			labels := baseLabels
-			if !labelsIdentical {
-				labels = string(config.AppendJoinedLabelsFromCore(lblBuf[:0], core, rc.Count, i))
-			}
-			s := RunnerStatus{
-				Instance: name,
-				Host:     host,
-				Repo:     repo,
-				Labels:   labels,
-				Mode:     mode,
-			}
+			var s RunnerStatus
+			s, lblBuf = statusRow(i, name, host, repo, mode, baseLabels, labelsIdentical, core, rc.Count, lblBuf)
 			s.Local = batch[i].local
 			// Version "-" mirrors statusNativeAndVersion's missing
 			// .runner-version contract so the version cell renders the
@@ -283,17 +277,8 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 	}
 
 	for i, name := range names {
-		labels := baseLabels
-		if !labelsIdentical {
-			labels = string(config.AppendJoinedLabelsFromCore(lblBuf[:0], core, rc.Count, i))
-		}
-		s := RunnerStatus{
-			Instance: name,
-			Host:     host,
-			Repo:     repo,
-			Labels:   labels,
-			Mode:     mode,
-		}
+		var s RunnerStatus
+		s, lblBuf = statusRow(i, name, host, repo, mode, baseLabels, labelsIdentical, core, rc.Count, lblBuf)
 
 		{
 			// statusNativeAndVersion folds the .runner-version read into
@@ -306,6 +291,32 @@ func (m *Manager) Status(h *host.Host, rc config.RunnerConfig) ([]RunnerStatus, 
 	}
 
 	return statuses, nil
+}
+
+// statusRow builds the per-instance RunnerStatus prefix shared by the
+// batch and per-instance fallback loops in Status: the joined label string
+// for instance i (the hoisted baseLabels when every row is identical, else
+// one string copy out of the reusable lblBuf scratch) plus the identity
+// fields. It returns the scratch buffer to thread into the next call; the
+// caller populates Local / Version afterwards, path-specifically
+// (including the batch/native "-" version mapping, which deliberately
+// stays out of this shared constructor). A plain function with explicit
+// parameters — not a closure over Status's locals — so the extraction
+// costs no heap allocation beyond the label string copy the inline loops
+// already paid.
+func statusRow(i int, name, host, repo, mode, baseLabels string, labelsIdentical bool, core []string, count int, lblBuf []byte) (RunnerStatus, []byte) {
+	labels := baseLabels
+	if !labelsIdentical {
+		lblBuf = config.AppendJoinedLabelsFromCore(lblBuf[:0], core, count, i)
+		labels = string(lblBuf)
+	}
+	return RunnerStatus{
+		Instance: name,
+		Host:     host,
+		Repo:     repo,
+		Labels:   labels,
+		Mode:     mode,
+	}, lblBuf
 }
 
 func (m *Manager) Logs(h *host.Host, rc config.RunnerConfig, instanceName string) (string, error) {
@@ -516,23 +527,4 @@ func (m *Manager) CleanupOffline(cfg *config.Config) (int, error) {
 		}
 	}
 	return removed, nil
-}
-
-func formatContainerImageBuild(local, expected, actual string) string {
-	if local == "not installed" {
-		return "-"
-	}
-	if actual == "" {
-		return "?"
-	}
-	short := func(s string) string {
-		if len(s) <= 8 {
-			return s
-		}
-		return s[:8]
-	}
-	if actual == expected {
-		return "ok (" + short(expected) + ")"
-	}
-	return "stale (" + short(actual) + ")"
 }
