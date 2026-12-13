@@ -106,10 +106,30 @@ See [Organization runners](guides/org-runners.md) for runner groups, workflow ta
 | `runners[].group` | Runner group name (org-level runners only). Passed as `--runnergroup` during registration. The group must already exist in GitHub org settings. |
 | `runners[].host` | References a key under `hosts` |
 | `runners[].count` | Number of parallel instances (default: 1) |
+| `runners[].private_loopback` | Linux only. Opt in to a Bubblewrap-backed command wrapper for tests that need private loopback (default: `false`). |
 | `runners[].labels` | Labels for workflow `runs-on` matching. When **`count > 1`**, every instance additionally registers a per-instance alias `<label>-<N>` for each label (N = instance number, 1-based): a pool labelled `ci` registers `ci` on every instance plus `ci-1` on instance 1 and `ci-2` on instance 2, so a workflow can pin itself with `runs-on: [self-hosted, ci-2]` or shard heavy jobs across instances instead of every instance racing for the same queue. **Labels are written at registration time only** (`config.sh --labels`). Newly created instances pick the current set up at creation; existing instances keep their registration-time labels until re-registered — `gh sr update <name>` re-registers without touching the `runners.yml` entry,, whereas `gh sr remove <name>` also drops that entry and would leave `gh sr up` nothing to bring back. Until then, the `gh sr status` LABELS column shows the configured set, which can differ from what GitHub actually has registered. |
 | `runners[].cpus` | Optional string (Linux: systemd `CPUQuota`). Caps each instance's CPU share (e.g. `"8"` or `"1.5"`); empty (default) = uncapped. Exists so one CPU-saturating job cannot starve other projects sharing the host. **Note this caps CPU and memory only — not disk I/O**, so a write-heavy job can still saturate the disk. Applied when the instance's systemd unit is (re)installed (`gh sr service install`), and via an svc drop-in at setup for svc.sh-managed units; on macOS/Windows it is recorded but not enforced. |
 | `runners[].memory` | Optional string (Linux: systemd `MemoryMax`). Caps each instance's RAM, bounding swap pressure a runaway job puts on the host. Grammar is a decimal mantissa + optional `k`/`m`/`g`/`t`/`p` suffix (e.g. `"12g"`, `"512Mi"`, `"1073741824"`); values below the 6 MiB sanity floor are rejected at config load. Practical floor: **≥ 4g** — each instance runs the .NET runner plus the job itself. Empty (default) = uncapped. Same application points as `cpus`. |
 | `npm_registry` | Optional top-level string. Written to the runner user's `~/.npmrc` during setup (read by npm/npx/pnpm/bun) to route installs through a regional mirror (e.g. `https://registry.npmmirror.com`). Empty = npm's default registry. Applied at `gh sr setup` time; existing instances pick it up on re-setup (`gh sr update`). |
+
+### Private loopback for tests
+
+Set `private_loopback: true` on a Linux pool. `gh sr setup <pool>` installs
+Bubblewrap if needed and tests that the runner user can create a network
+namespace. On hosts without passwordless sudo, preinstall `bubblewrap`.
+`gh sr doctor` checks whether the namespace can actually be created.
+
+Restart an existing pool during an idle window after setup so its listeners
+read the new environment. A workflow can then run selected commands with:
+
+```yaml
+- run: '"$GH_SR_PRIVATE_LOOPBACK" flutter test --no-pub'
+```
+
+The command can reach its own local services but has no external network
+interfaces. Resolve dependencies and prefetch assets in earlier steps.
+To remove the wrapper and environment variable from existing instances after
+disabling the option, run `gh sr update <pool>` during an idle window.
 
 ### `npm_registry:` — npm registry override
 

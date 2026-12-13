@@ -167,6 +167,47 @@ func TestSetupNative_skipsAlreadyInstalled(t *testing.T) {
 	}
 }
 
+func TestSetupNative_addsPrivateLoopbackToExistingRunner(t *testing.T) {
+	t.Parallel()
+
+	m, _ := setupNativeGitHubServer(t, "2.320.0", http.StatusOK)
+	mock := &testutil.MockExecutor{
+		RunFn: func(cmd string) (string, error) {
+			switch {
+			case cmd == `printf %s "$HOME"`:
+				return "/home/runner", nil
+			case strings.Contains(cmd, probeTailYes):
+				return "yes", nil
+			default:
+				return "", nil
+			}
+		},
+	}
+	h := setupNativeLinuxHost(t, mock)
+	rc := config.RunnerConfig{Name: "ci", Repo: "o/r", Count: 1, PrivateLoopback: true}
+	if err := m.Setup(h, rc); err != nil {
+		t.Fatal(err)
+	}
+
+	wrapper := "/home/runner/.gh-sr/runners/ci-1" + privateLoopbackPath
+	var probed, activated bool
+	for _, cmd := range mock.Calls {
+		if strings.Contains(cmd, `exec bwrap --unshare-net`) {
+			probed = true
+		}
+		if strings.Contains(cmd, "./config.sh --unattended") {
+			t.Fatal("setup re-registered an existing runner")
+		}
+		if strings.Contains(cmd, "env_file='/home/runner/.gh-sr/runners/ci-1/.env'") &&
+			strings.Contains(cmd, "GH_SR_PRIVATE_LOOPBACK="+wrapper) {
+			activated = true
+		}
+	}
+	if !probed || !activated {
+		t.Errorf("expected a namespace probe and wrapper environment: probed=%t activated=%t", probed, activated)
+	}
+}
+
 // TestSetupNative_propagatesVersionError covers the early-return path when
 // GetLatestRunnerVersion fails (network outage / API error). The error must
 // propagate without any install commands being issued.

@@ -310,6 +310,11 @@ func (m *Manager) setupNative(h *host.Host, rc config.RunnerConfig) error {
 // instance). Instance indexes are preserved from the full InstanceNames list
 // so per-instance labels stay correct for a subset.
 func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, names []string) error {
+	if rc.PrivateLoopback {
+		if err := ensurePrivateLoopback(h); err != nil {
+			return err
+		}
+	}
 	version, err := m.GitHub.GetLatestRunnerVersion()
 	if err != nil {
 		return err
@@ -337,6 +342,9 @@ func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, nam
 			homeDir = strings.TrimSpace(homeOut)
 		}
 	}
+	if rc.PrivateLoopback && homeDir == "" {
+		return fmt.Errorf("cannot resolve runner home for private_loopback")
+	}
 	absRunnerDir := func(name string) string {
 		if homeDir == "" {
 			return h.RunnerDir(name)
@@ -357,6 +365,11 @@ func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, nam
 
 		installed, _ := NativeRunnerConfigPresent(h, name)
 		if installed {
+			if rc.PrivateLoopback {
+				if err := configureExistingPrivateLoopback(h, absDir); err != nil {
+					return err
+				}
+			}
 			fmt.Fprintf(m.out(), "  %s: already installed, skipping\n", name)
 			continue
 		}
@@ -444,10 +457,6 @@ func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, nam
 
 		fmt.Fprintf(m.out(), "  %s: configured\n", name)
 
-		if h.OS != "windows" {
-			m.deployNativeHooks(h, name, dir)
-		}
-
 		// Deploy svc.sh and runsvc.sh for systemd-based service management on Linux.
 		if h.OS == "linux" {
 			// Deploy svc.sh to the runner directory
@@ -475,6 +484,15 @@ func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, nam
 				m.applySvcQuotaDropIn(h, name, dir, rc)
 			}
 		}
+
+		if h.OS != "windows" {
+			if err := m.deployNativeHooks(h, name, rc.PrivateLoopback); err != nil {
+				if rc.PrivateLoopback {
+					return err
+				}
+				fmt.Fprintf(m.out(), "  warning: %v\n", err)
+			}
+		}
 	}
 
 	return nil
@@ -482,28 +500,23 @@ func (m *Manager) setupNativeInstances(h *host.Host, rc config.RunnerConfig, nam
 
 // deployNativeHooks writes the per-job hooks and the instance .env (hook
 // registration plus per-slot cache dirs for the concurrency-unsafe caches
-// go-build and pip). Best-effort: failures warn and setup continues — the
-// runner works without hooks, just without the workspace self-repair.
-func (m *Manager) deployNativeHooks(h *host.Host, name, dir string) {
+// go-build and pip).
+func (m *Manager) deployNativeHooks(h *host.Host, name string, privateLoopback bool) error {
 	homeOut, err := h.Run(`printf %s "$HOME"`)
 	if err != nil {
-		fmt.Fprintf(m.out(), "  %s: warning: failed to resolve home for hook env: %v\n", name, err)
-		return
+		return fmt.Errorf("%s: failed to resolve home for hook env: %w", name, err)
 	}
 	home := strings.TrimSpace(homeOut)
 	if home == "" {
-		fmt.Fprintf(m.out(), "  %s: warning: empty home for hook env; skipping .env\n", name)
-		return
+		return fmt.Errorf("%s: empty home for hook env", name)
 	}
 	slotCache := home + "/.gh-sr/slots/" + name + "/cache"
 	absDir := home + "/.gh-sr/runners/" + name
 	if err := hostshell.WriteRemoteBytes(h, absDir+"/hooks/job-started.sh", []byte(jobStartedHookContent)); err != nil {
-		fmt.Fprintf(m.out(), "  %s: warning: failed to deploy job-started hook: %v\n", name, err)
-		return
+		return fmt.Errorf("%s: failed to deploy job-started hook: %w", name, err)
 	}
 	if err := hostshell.WriteRemoteBytes(h, absDir+"/hooks/job-completed.sh", []byte(jobCompletedHookContent)); err != nil {
-		fmt.Fprintf(m.out(), "  %s: warning: failed to deploy job-completed hook: %v\n", name, err)
-		return
+		return fmt.Errorf("%s: failed to deploy job-completed hook: %w", name, err)
 	}
 	// Shared per-host toolcache: persists across jobs and instances (unlike
 	// the old container-image bake), so setup-* downloads are paid once per
@@ -512,6 +525,12 @@ func (m *Manager) deployNativeHooks(h *host.Host, name, dir string) {
 	toolCache := home + "/.gh-sr/toolcache"
 	envContent := fmt.Sprintf("ACTIONS_RUNNER_HOOK_JOB_STARTED=%s/hooks/job-started.sh\nACTIONS_RUNNER_HOOK_JOB_COMPLETED=%s/hooks/job-completed.sh\nGOCACHE=%s/go-build\nPIP_CACHE_DIR=%s/pip\nRUNNER_TOOL_CACHE=%s\n",
 		absDir, absDir, slotCache, slotCache, toolCache)
+	if privateLoopback {
+		if err := deployPrivateLoopback(h, absDir); err != nil {
+			return err
+		}
+		envContent += privateLoopbackEnv(absDir) + "\n"
+	}
 	// Android SDK: export the first existing well-known location so
 	// setup-android-style actions find the host SDK without re-downloading.
 	if sdkOut, serr := h.Run(`for d in /opt/android-sdk "$HOME/.android/sdk" "$HOME/.local/share/android-sdk"; do if [ -d "$d" ]; then printf %s "$d"; break; fi; done`); serr == nil {
@@ -520,16 +539,16 @@ func (m *Manager) deployNativeHooks(h *host.Host, name, dir string) {
 		}
 	}
 	if err := hostshell.WriteRemoteBytes(h, absDir+"/.env", []byte(envContent)); err != nil {
-		fmt.Fprintf(m.out(), "  %s: warning: failed to write runner .env: %v\n", name, err)
-		return
+		return fmt.Errorf("%s: failed to write runner .env: %w", name, err)
 	}
 	mkdirCmd := fmt.Sprintf("chmod +x %s/hooks/job-started.sh %s/hooks/job-completed.sh && mkdir -p %s %s %s",
 		hostshell.PosixSingleQuote(absDir), hostshell.PosixSingleQuote(absDir),
 		hostshell.PosixSingleQuote(slotCache+"/go-build"), hostshell.PosixSingleQuote(slotCache+"/pip"),
 		hostshell.PosixSingleQuote(toolCache))
 	if _, err := h.Run(mkdirCmd); err != nil {
-		fmt.Fprintf(m.out(), "  %s: warning: failed to chmod hooks / create slot caches: %v\n", name, err)
+		return fmt.Errorf("%s: failed to chmod hooks / create slot caches: %w", name, err)
 	}
+	return nil
 }
 
 // applySvcQuotaDropIn writes a systemd drop-in carrying CPUQuota/MemoryMax

@@ -365,6 +365,16 @@ func runHostChecks(w io.Writer, hostName string, h *host.Host, runners []config.
 	if h.OS == "linux" {
 		checkLinuxSudo(w, hostName, h, r)
 	}
+	for _, rc := range hostRunners {
+		if rc.PrivateLoopback {
+			if err := runner.CheckPrivateLoopback(h); err != nil {
+				r.failf(w, hostName, "%v; run: gh sr setup %s", err, rc.Name)
+			} else {
+				printLine(w, sevOK, hostName, "native: private loopback available")
+			}
+			break
+		}
+	}
 	checkCapacity(w, hostName, h, hostRunners, cfg, r)
 	if h.OS == "linux" || h.OS == "darwin" || h.OS == "windows" {
 		checkOrphanRunners(w, hostName, h, runners, r)

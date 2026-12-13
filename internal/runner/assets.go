@@ -13,3 +13,6 @@ var jobStartedHookContent string
 
 //go:embed hooks/job-completed.sh
 var jobCompletedHookContent string
+
+//go:embed hooks/private-loopback.sh
+var privateLoopbackContent string

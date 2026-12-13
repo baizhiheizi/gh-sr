@@ -203,6 +203,8 @@ type RunnerConfig struct {
 	Count     int      `yaml:"count"`
 	Labels    []string `yaml:"labels"`
 	Ephemeral bool     `yaml:"ephemeral"`
+	// PrivateLoopback provisions an opt-in, loopback-only command wrapper on Linux.
+	PrivateLoopback bool `yaml:"private_loopback,omitempty"`
 
 	// CPUs / Memory optionally cap a runner instance's share of the host
 	// (systemd CPUQuota=/MemoryMax= on Linux), so one CPU-saturating or
@@ -655,8 +657,12 @@ func (c *Config) Validate() error {
 		if r.Host == "" {
 			return fmt.Errorf("runner %q: host is required", r.Name)
 		}
-		if _, ok := c.Hosts[r.Host]; !ok {
+		h, ok := c.Hosts[r.Host]
+		if !ok {
 			return fmt.Errorf("runner %q: host %q not found in hosts", r.Name, r.Host)
+		}
+		if r.PrivateLoopback && h.OS != "" && h.OS != "linux" {
+			return fmt.Errorf("runner %q: private_loopback requires a Linux host", r.Name)
 		}
 		if err := validateRunnerResourceLimits(r.Name, r.CPUs, r.Memory); err != nil {
 			return err
