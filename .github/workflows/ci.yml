@@ -42,9 +42,15 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # go-version-file: go.mod, never a pinned series. The go directive is the
+      # real minimum — a dependency bump can raise it, and go-gh v2.17.1 did
+      # exactly that (go 1.26.7 -> 1.27) in 8cb9be5. The old "1.26.x" pin left
+      # this job on Go 1.26.12 under GOTOOLCHAIN=local while the ubuntu-latest
+      # build job (go-version-file: go.mod) passed on 1.27, so main failed at
+      # Vet with "go.mod requires go >= 1.27 (running go 1.26.12)".
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: false
 
       - name: Show Go cache locations
@@ -172,9 +178,15 @@ jobs:
 
       - uses: actions/checkout@v7
 
+      # go-version-file: go.mod, never a pinned series. The go directive is the
+      # real minimum — a dependency bump can raise it, and go-gh v2.17.1 did
+      # exactly that (go 1.26.7 -> 1.27) in 8cb9be5. The old "1.26.x" pin left
+      # this job on Go 1.26.12 under GOTOOLCHAIN=local while the ubuntu-latest
+      # build job (go-version-file: go.mod) passed on 1.27, so main failed at
+      # Vet with "go.mod requires go >= 1.27 (running go 1.26.12)".
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: false
 
       # -count=3 + median aggregation (in scripts/benchstat) must match
@@ -182,8 +194,14 @@ jobs:
       # and a single-sample baseline flaps ±30-66% under runner contention.
       # -benchtime=500ms keeps the 3× repetition cost at ~1.5× the old
       # single 1s-per-benchmark run.
+      # set -o pipefail, like the build job's release step: without it the
+      # pipeline exits with tee's status, so a toolchain error ("go.mod
+      # requires go >= 1.27") exited 0 and uploaded an error-text bench.txt as
+      # the comparison BASELINE for every PR (run 49193989223).
       - name: Benchmark
-        run: go test ./... -run='^$' -bench=. -benchmem -count=3 -benchtime=500ms | tee bench.txt
+        run: |
+          set -o pipefail
+          go test ./... -run='^$' -bench=. -benchmem -count=3 -benchtime=500ms | tee bench.txt
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v7

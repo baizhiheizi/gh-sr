@@ -70,9 +70,12 @@ jobs:
           ref: refs/pull/${{ github.event.pull_request.number }}/head
           fetch-depth: 0
 
+      # go-version-file: go.mod, same as ci.yml: a pinned series drifts from
+      # the go directive the moment a dependency raises it (go-gh v2.17.1 ->
+      # go 1.27), and GOTOOLCHAIN=local then fails the job on the old toolchain.
       - uses: actions/setup-go@v7.1.0
         with:
-          go-version: "1.26.x"
+          go-version-file: go.mod
           cache: false
 
       - name: Detect changed packages
