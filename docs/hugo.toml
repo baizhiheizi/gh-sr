@@ -1,4 +1,4 @@
-baseURL = "https://an-lee.github.io/gh-sr/"
+baseURL = "https://baizhiheizi.github.io/gh-sr/"
 languageCode = "en-us"
 title = "Self-hosted runner manager for GitHub"
 theme = "book"
@@ -7,6 +7,11 @@ theme = "book"
   BookTheme = "auto"
   BookToC = true
   BookSearch = true
-  BookRepo = "https://github.com/an-lee/gh-sr"
+  BookRepo = "https://github.com/baizhiheizi/gh-sr"
   BookEditPath = "edit/main/docs/content"
   BookSection = "/"
+
+# Resolve in-content links written as relative .md paths (e.g. [Installation](installation.md))
+# to the page's real URL instead of emitting the literal filename.
+[markup.goldmark.renderHooks.link]
+  useEmbedded = "always"

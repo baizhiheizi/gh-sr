@@ -31,19 +31,19 @@ type Config struct {
 
 // runners[].cpus: a plain (optionally fractional) decimal — exactly the shape
 // systemd CPUQuota accepts ("4", "1.5", "0.5"). The strict shape is
-// load-bearing: the value is interpolated into a root shell command over SSH,
-// so anything docker would reject must be rejected at config load, not on the
-// host.
+// load-bearing: the value is rendered into the per-instance unit file
+// (CPUQuota=…%), so a value systemd would reject must be rejected at config
+// load, not on the host.
 var runnerCPUsPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
 // runners[].memory: go-units RAMInBytes grammar — a decimal mantissa
 // with an optional k/m/g/t/p suffix, case-insensitive, with optional i/b
 // after it ("12g", "1.5g", "512Mi", "12 GiB", "1073741824" all parse). The
-// grammar must match docker in BOTH directions: this value is interpolated
-// into the SSH-run `docker create`, so anything docker's parser would reject
-// has to be rejected here (failing in `gh sr setup` beats debugging a
-// rejected create remotely), and anything docker accepts must not be
-// rejected here either.
+// grammar must match what the systemd MemoryMax= renderer accepts: this value
+// is converted to bytes for the per-instance unit, so anything that cannot be
+// rendered has to be rejected here (failing in `gh sr setup` beats debugging
+// an invalid unit on the host), and anything already accepted must not start
+// failing either.
 var runnerMemoryPattern = regexp.MustCompile(`^(?i)([0-9]+(\.[0-9]+)?) ?([kmgtp]?)(i?)(b?)$`)
 
 // runnerMemoryMinBytes is a sanity floor: a positive memory cap below
@@ -65,7 +65,7 @@ var runnerMemoryFactor = map[byte]float64{
 }
 
 // validateRunnerResourceLimits checks runners[].cpus / runners[].memory (issue
-// #640). Both empty = Docker's unlimited default and skips the check entirely.
+// #640). Both empty = uncapped and skips the check entirely.
 func validateRunnerResourceLimits(name, cpus, memory string) error {
 	if cpus != "" {
 		if !runnerCPUsPattern.MatchString(cpus) {
@@ -78,7 +78,7 @@ func validateRunnerResourceLimits(name, cpus, memory string) error {
 	if memory != "" {
 		m := runnerMemoryPattern.FindStringSubmatch(memory)
 		if m == nil {
-			return fmt.Errorf("runner %q: memory must be a docker --memory size, e.g. \"12g\", \"1.5g\" or \"1073741824\" (got %q)", name, memory)
+			return fmt.Errorf("runner %q: memory must be a size, e.g. \"12g\", \"1.5g\" or \"1073741824\" (got %q)", name, memory)
 		}
 		// Compare numerically, not lexically: "00" / "00g" parse as
 		// 0 bytes, which would silently mean "no cap" — accepting those
@@ -212,21 +212,18 @@ type RunnerConfig struct {
 	// also serves as the developer's desktop (issue #640: two concurrent
 	// Flutter jobs each ran an unconstrained frontend_server + flutter_tester
 	// fleet and drove the host into 19.5 GiB of swap). Scope note: these cap
-	// CPU bandwidth and RAM (and with it swap pressure) only — Docker has no
-	// equivalent flag on `docker create` for block-device I/O, and the
-	// dominant measured symptom in #640 was disk I/O (PSI IO full ~26%). A
-	// heavy job can therefore still saturate the disk; capping that needs
-	// --device-write-iops-class tooling that is out of scope here. Both fields
-	// are optional and empty by default = Docker's unlimited default (no
-	// behaviour change for existing pools); they are interpolated into the
-	// SSH-run `docker create` command, so Validate enforces a strict numeric
-	// shape (docker's own parser also rejects anything else, but failing in
-	// `gh sr setup` beats debugging a rejected create remotely). Container
-	// mode only — native runners would need a systemd slice/cgroup override,
-	// which is a different mechanism, and Validate rejects the fields there
-	// rather than silently ignoring a cap the operator believes is active.
-	// Values take effect at container-create time, so changing them on an
-	// existing pool needs `gh sr rebuild <name>`.
+	// CPU bandwidth and RAM (and with it swap pressure) only — the dominant
+	// measured symptom in #640 was disk I/O (PSI IO full ~26%), and no
+	// equivalent quota is wired here, so a heavy job can still saturate the
+	// disk. Both fields are optional and empty by default = uncapped (no
+	// behaviour change for existing pools). They are rendered into the
+	// per-instance unit file (CPUQuota=/MemoryMax= lines), so Validate enforces
+	// a strict numeric shape at config load: failing in `gh sr setup` beats
+	// debugging an invalid unit on the host. Linux-only in effect — macOS and
+	// Windows record the values but enforce nothing. On Linux the quota is
+	// written when the unit is (re)installed or set up as a svc.sh drop-in, so
+	// an existing pool picks a change up on `gh sr service install` or
+	// `gh sr update <name>`.
 	CPUs   string `yaml:"cpus,omitempty"`
 	Memory string `yaml:"memory,omitempty"`
 }

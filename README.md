@@ -2,14 +2,14 @@
 
 **Self-hosted runner manager for GitHub** is a [GitHub CLI](https://cli.github.com/) extension for managing self-hosted [GitHub Actions](https://docs.github.com/en/actions) runners across many machines from one place—usually your laptop. It connects over **SSH** (or runs **locally** with `addr: local`), installs and starts runners, and gives you a **terminal UI** for day-to-day operations.
 
-**Repository:** [github.com/an-lee/gh-sr](https://github.com/an-lee/gh-sr)  
-**Go module:** `github.com/an-lee/gh-sr` (used by `go install` and imports).
+**Repository:** [github.com/baizhiheizi/gh-sr](https://github.com/baizhiheizi/gh-sr)  
+**Go module:** `github.com/an-lee/gh-sr` (the declared module path; it is what `go install` and imports use).
 
 ## Features
 
 - One set of commands for **Linux**, **macOS**, and **Windows** runners (`setup`, `up`, `down`, `status`, `logs`, `service`, …).
 - **Declarative YAML** for hosts and runners; GitHub API auth via **`gh auth login`** only.
-- **Docker or native** runners per row, with sensible OS defaults and overrides.
+- **Native runners** — the stock actions runner installed per instance (one listener per instance, many pools per host); job `container:` / `services:` use the host Docker daemon.
 - **Multi-host** from a single config; optional **TUI** dashboard (`gh sr` or `gh sr dashboard` on a TTY).
 
 ## Dashboard
@@ -17,20 +17,20 @@
 ```
   gh sr dashboard                                              3 runners
 
-  INSTANCE      HOST         REPO                MODE    LOCAL    GITHUB
-  ─────────────────────────────────────────────────────────────────────────
-  runner-1      mac-mini     org/backend         native  running  online
-  runner-2      linux-vps    org/frontend        docker  running  busy
-  runner-3      win-pc       org/infra           native  stopped  offline
+  INSTANCE      HOST         REPO                MODE    VERSION  LOCAL    GITHUB
+  ───────────────────────────────────────────────────────────────────────────────
+  runner-1      mac-mini     org/backend         native  2.331.0  running  online
+  runner-2      linux-vps    org/frontend        native  2.331.0  running  busy
+  runner-3      win-pc       org/infra           native  -        stopped  offline
 
   j/k: move  enter: runner actions  g: global menu  h: host metrics  f: filters
   r: refresh  ?: help  q: quit
 ```
 
 The dashboard adapts to the terminal width: on wide terminals it also shows
-the `IMAGE`, `BUILD`, and `LABELS` columns; as the terminal narrows, long
-columns truncate with an `…` and the least essential ones drop out (labels
-first), while the status columns stay intact. Hint lines, help text, and the
+the `JOB` and `LABELS` columns (`VERSION` is the installed runner version); as
+the terminal narrows, long columns truncate with an `…` and the least essential
+ones drop out, while the status columns stay intact. Hint lines, help text, and the
 log/doctor/config views wrap and re-wrap on resize. A busy runner's `JOB`
 column shows which repo's workflow it is executing
 (`<owner>/<repo> · <workflow>`).
@@ -38,7 +38,7 @@ column shows which repo's workflow it is executing
 ## Documentation
 
 **Full documentation (user guide, architecture, config reference):**  
-[https://an-lee.github.io/gh-sr/](https://an-lee.github.io/gh-sr/)
+[https://baizhiheizi.github.io/gh-sr/](https://baizhiheizi.github.io/gh-sr/)
 
 The Markdown sources live under [`docs/`](docs/) in this repo and are built with [Hugo](https://gohugo.io/) (Hugo Book theme).
 
@@ -47,7 +47,7 @@ The Markdown sources live under [`docs/`](docs/) in this repo and are built with
 Install as a GitHub CLI extension (recommended):
 
 ```bash
-gh extension install an-lee/gh-sr
+gh extension install baizhiheizi/gh-sr
 ```
 
 Then use **`gh sr`** (for example `gh sr status`). Requires [GitHub CLI](https://cli.github.com/) (`gh`) and a recent `gh` version.
@@ -58,11 +58,11 @@ From source with Go:
 go install github.com/an-lee/gh-sr/cmd/gh-sr@latest
 ```
 
-Pin a specific release (same `v*` tags as [GitHub Releases](https://github.com/an-lee/gh-sr/releases)):
+Pin a specific release (same `v*` tags as [GitHub Releases](https://github.com/baizhiheizi/gh-sr/releases)):
 
 ```bash
-gh extension install an-lee/gh-sr --pin v1.2.0
-go install github.com/an-lee/gh-sr/cmd/gh-sr@v1.2.0
+gh extension install baizhiheizi/gh-sr --pin v1.0.0
+go install github.com/an-lee/gh-sr/cmd/gh-sr@v1.0.0
 ```
 
 The resulting binary is named `gh-sr`. To invoke it as **`gh sr`**, install the extension as above, or run `gh-sr` directly if it is on your `PATH`.

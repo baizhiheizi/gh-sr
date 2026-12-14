@@ -1,5 +1,5 @@
 # gh-sr — self-hosted GitHub Actions runners (GitHub CLI extension)
-# https://github.com/an-lee/gh-sr
+# https://github.com/baizhiheizi/gh-sr
 #
 # Development: `make install` builds the binary and runs `gh extension install`
 # so `gh sr` uses the executable in this repository (see `gh extension install --help`).

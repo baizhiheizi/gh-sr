@@ -10,7 +10,7 @@ weight: 10
 Requires [GitHub CLI](https://cli.github.com/) (`gh`).
 
 ```bash
-gh extension install an-lee/gh-sr
+gh extension install baizhiheizi/gh-sr
 ```
 
 After installing, you invoke the tool as **`gh sr`**. Create config with **`gh sr init`** (see below).
@@ -68,7 +68,10 @@ To use the checked-in example at `config/runners.yml` while hacking on this repo
 
 **On runner hosts:**
 
-- **Linux** — Docker installed (for `mode: docker`) or just a shell (for `mode: native`)
-- **macOS** — `curl` available (pre-installed). For `mode: docker`, install Docker Desktop, OrbStack, or Colima and ensure `docker` works in the same environment as your SSH session (gh sr does not auto-install Docker on macOS).
+- **Linux** — a shell with `curl` and `tar`; passwordless `sudo` or root SSH for dependency installs (see [Host setup](host-setup.md))
+- **macOS** — `curl` available (pre-installed)
+- **Windows** — OpenSSH Server enabled (see [Host setup](host-setup.md))
+
+Docker is **not** required by gh sr itself: jobs that use `container:` / `services:` (or run `docker` commands) use the host's Docker daemon, which you install and manage. gh-sr no longer runs Docker-in-Docker.
 
 For Linux `sudo`/SSH user setup, OpenSSH on Windows, and per-OS host preparation, see [Host setup](host-setup.md).

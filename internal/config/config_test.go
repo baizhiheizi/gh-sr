@@ -713,13 +713,11 @@ func TestFilterRunners(t *testing.T) {
 }
 
 // TestValidate_resourceLimits pins the runners[].cpus / runners[].memory
-// validation (issue #640): docker-accepted numeric shapes pass on container
-// runners; anything else — including shell metacharacters and zero-valued
-// spellings docker would parse as "unlimited" ("00", "00g") — is rejected at
-// load, before the value is ever interpolated into the SSH-run `docker create`
-// command. Empty values (the default) mean Docker's unlimited default and skip
-// validation. Native runners reject the fields outright: the caps are
-// docker-create flags and would be silently ignored there (PR #641 review).
+// validation (issue #640): systemd-renderable numeric shapes pass; anything
+// else — including shell metacharacters and zero-valued spellings that would
+// render as "no cap" ("00", "00g") — is rejected at load, before the value is
+// rendered into the per-instance unit file (CPUQuota=/MemoryMax=). Empty values
+// (the default) mean uncapped and skip validation.
 func TestValidate_resourceLimits(t *testing.T) {
 	t.Parallel()
 

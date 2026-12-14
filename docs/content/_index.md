@@ -13,7 +13,7 @@ weight: 1
 - **SSH and local** — Manage remote hosts over SSH, or use `addr: local` to run runners on the same machine as the CLI.
 - **Declarative config** — One YAML file lists hosts and runners.
 - **Multi-host** — Operate any number of runner machines (desktops, Mac minis, VPS).
-- **Docker and native** — Sensible defaults per OS; override with `mode: docker` or `mode: native` where supported.
+- **Native runners** — The stock actions runner installed per instance on the host; job `container:` / `services:` use the host's Docker daemon.
 - **Interactive dashboard** — Run `gh sr` on a TTY for a full TUI (same as `gh sr dashboard`).
 
 ## Architecture (overview)
@@ -21,10 +21,10 @@ weight: 1
 ```text
 Your laptop (control plane)
   └── gh sr CLI
-        ├── local  → This machine (native/Docker runners)
-        ├── SSH → Mac mini (native and/or Docker runners)
-        ├── SSH → Windows PC (native + Docker runners)
-        └── SSH → VPS (Docker runners)
+        ├── local  → This machine
+        ├── SSH → Mac mini
+        ├── SSH → Windows PC
+        └── SSH → VPS
 ```
 
 The CLI reads your YAML config, connects to each host over SSH (or runs locally for `addr: local`), and runs the right commands to install, start, and stop runner processes. Only the machine where you run **gh sr** needs the GitHub CLI and this extension (or the `gh-sr` binary on `PATH`).
@@ -34,7 +34,7 @@ For control plane vs execution plane, lifecycle commands, and how status and log
 ## Quick start
 
 ```bash
-gh extension install an-lee/gh-sr
+gh extension install baizhiheizi/gh-sr
 gh sr init
 # Edit ~/.gh-sr/runners.yml; run gh auth login on this machine
 gh sr doctor

@@ -32,7 +32,7 @@ See [Organization runners](guides/org-runners.md) for org-level setup and runner
 
 | Operation | REST (repo-scoped) | REST (org-scoped) | Used for |
 | --- | --- | --- | --- |
-| Start / register runners | `POST /repos/{owner}/{repo}/actions/runners/registration-token` | `POST /orgs/{org}/actions/runners/registration-token` | Native and container runner startup |
+| Start / register runners | `POST /repos/{owner}/{repo}/actions/runners/registration-token` | `POST /orgs/{org}/actions/runners/registration-token` | Runner startup |
 | Stop / remove runners (native) | `POST .../actions/runners/remove-token` | `POST /orgs/{org}/actions/runners/remove-token` | Native runner removal |
 | Dashboard / status | `GET .../actions/runners` | `GET /orgs/{org}/actions/runners` | Match runner names; online / offline / busy |
 | `gh sr cleanup` | `DELETE .../actions/runners/{runner_id}` | `DELETE /orgs/{org}/actions/runners/{runner_id}` | Remove offline runners from GitHub |

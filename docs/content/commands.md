@@ -113,7 +113,7 @@ gh sr add runner org-runner --org my-org --group my-group --host vps-1   # org-l
 - `--ephemeral` — register as a single-job runner that GitHub deregisters after one job.
 - `--group <name>` — assign the runner to a runner group (org-level runners only).
 
-After either subcommand, run `gh sr doctor && gh sr setup && gh sr up` to roll the new host/runner out. For background and field-by-field reference, see the [Organization runners guide](https://an-lee.github.io/gh-sr/guides/org-runners/) (for `--org` / `--group`) and [Host setup](host-setup.md) (for the full `host:` / `runner:` schema).
+After either subcommand, run `gh sr doctor && gh sr setup && gh sr up` to roll the new host/runner out. For background and field-by-field reference, see the [Organization runners guide](https://baizhiheizi.github.io/gh-sr/guides/org-runners/) (for `--org` / `--group`) and [Host setup](host-setup.md) (for the full `host:` / `runner:` schema).
 
 ## Remove runner
 

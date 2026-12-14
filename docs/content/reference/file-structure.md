@@ -5,7 +5,7 @@ weight: 10
 
 # File structure
 
-Layout of this repository (module `github.com/an-lee/gh-sr`):
+Layout of this repository (module `github.com/an-lee/gh-sr`; GitHub repo `baizhiheizi/gh-sr`):
 
 ```text
 gh-sr/                      # repository root (GitHub: gh-sr)
@@ -13,42 +13,31 @@ gh-sr/                      # repository root (GitHub: gh-sr)
     gh-sr/
       main.go               # CLI entry point (binary name: gh-sr; command: gh sr)
   internal/
-    config/
-      config.go             # YAML config parsing and validation
-      envfile.go            # ~/.gh-sr/env dotenv loader
-      paths.go              # Config path resolution, ~/.gh-sr helpers
-      load.go               # LoadFromPath with missing-file hints
-      template.go           # Embedded template for gh sr init
-      runners.yml.template  # Default runners.yml content
-    editor/
-      editor.go             # $VISUAL / $EDITOR / platform default
-    host/
-      host.go               # Host abstraction
-      connection.go         # SSH connection management (Executor interface)
-      local.go              # Local command execution (addr: local)
-    doctor/
-      doctor.go             # gh sr doctor diagnostics
-    ops/
-      ops.go                # Shared setup/up/down/restart/update/status/logs/cleanup (CLI + TUI)
-      service.go            # gh sr service install/uninstall/status
-    autostart/
-      autostart.go          # systemd / launchd / Windows task install and Detect/Start/Stop
-      active.go             # Supervisor active check for gh sr status
-      generate.go           # Unit and plist text generation
-      sanitize.go           # Safe names for unit files and tasks
-    runner/
-      runner.go             # Runner lifecycle orchestration
-      native.go             # Native runner management (mac/win/linux)
-      docker.go             # Docker runner management
-      github.go             # GitHub API client
-    tui/
-      dashboard.go          # Interactive TUI dashboard (model + update)
-      dashboard_view.go     # TUI views and layout
-      status.go             # Status table rendering
-      styles.go             # Lipgloss styles
+    autostart/              # systemd / launchd / Windows task install, Detect/Start/Stop, quotas
+    config/                 # runners.yml parsing, validation, templates, ~/.gh-sr/env, paths
+    diskschedule/           # `gh sr disk schedule` timer install/parse on this machine
+    doctor/                 # `gh sr doctor` diagnostics (local, GitHub API, host, capacity)
+    editor/                 # $VISUAL / $EDITOR / platform default
+    fanout/                 # bounded per-item fan-out (ordered results, serialised writer)
+    host/                   # SSH connection and `addr: local` command execution (Executor)
+    hostshell/              # POSIX / PowerShell snippets shared by the remote probes
+    ops/                    # setup/up/down/restart/update/status/logs/cleanup (CLI + TUI)
+    probe/                  # tagged one-round-trip probe wire format (emit + parse)
+    runner/                 # native install, status probes, job hooks, GitHub API, disk
+    session/                # config → token → Manager wiring every entry point uses
+    table/                  # width-aware table rendering (CLI + dashboard)
+    testutil/               # MockExecutor, in-process SSH server, round-trip accounting
+    tui/                    # interactive dashboard (model, views, styles)
   config/
     runners.yml             # Example YAML (not auto-loaded; use GH_SR_CONFIG or -c)
+  scripts/
+    gh-extension-release-build.sh   # cross-compile matrix invoked by the release workflow
+    benchstat/              # benchmark comparison tool used by bench-compare
   docs/                     # Hugo source (this site)
   go.mod
   go.sum
 ```
+
+Every runner is native — there is no container-mode package or runner image directory.
+The actions runner is downloaded, cached per host, and run as an ordinary process; jobs
+that use `container:` / `services:` talk to the host Docker daemon.

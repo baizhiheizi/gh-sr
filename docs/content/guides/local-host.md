@@ -20,7 +20,6 @@ runners:
     host: my-laptop
     count: 1
     labels: [self-hosted, Linux, X64]
-    mode: native
 ```
 
-Both `native` and `docker` modes work with local hosts. Docker mode requires Docker to be installed and accessible to the current user.
+Runners always run natively on the local host. Jobs that use `container:` / `services:` (or run `docker` commands) use the local Docker daemon, so Docker must be installed and accessible to the user running the runners.
