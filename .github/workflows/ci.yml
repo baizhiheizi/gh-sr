@@ -178,12 +178,10 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      # go-version-file: go.mod, never a pinned series. The go directive is the
-      # real minimum — a dependency bump can raise it, and go-gh v2.17.1 did
-      # exactly that (go 1.26.7 -> 1.27) in 8cb9be5. The old "1.26.x" pin left
-      # this job on Go 1.26.12 under GOTOOLCHAIN=local while the ubuntu-latest
-      # build job (go-version-file: go.mod) passed on 1.27, so main failed at
-      # Vet with "go.mod requires go >= 1.27 (running go 1.26.12)".
+      # Same go-version-file: go.mod as the test job above. The old "1.26.x"
+      # pin ran Go 1.26.12 here too, under the runner's GOTOOLCHAIN=local,
+      # against a go.mod requiring 1.27 — masked rather than red, see the
+      # pipefail note below.
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
