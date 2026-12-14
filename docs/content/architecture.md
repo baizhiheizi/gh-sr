@@ -41,15 +41,15 @@ Every runner runs **natively**: the actions runner process runs directly on the 
 ```mermaid
 flowchart TB
   subgraph linuxHost [Linux_host]
-    ln[runner_mode_native]
+    ln[native_runner]
     ln --> d1[Dir_HOME_gh_sr_runners_name_1]
   end
   subgraph winHost [Windows_host]
-    wn[runner_mode_native]
+    wn[native_runner]
     wn --> wd1[Dir_USERPROFILE_gh_sr_runners_name_1]
   end
   subgraph macHost [macOS_host]
-    mn[runner_mode_native]
+    mn[native_runner]
     mn --> md1[Dir_HOME_gh_sr_runners_name_1]
   end
 ```
