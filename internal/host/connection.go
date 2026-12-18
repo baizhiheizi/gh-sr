@@ -7,11 +7,20 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+// DefaultSSHTimeout is the default timeout for establishing an SSH TCP
+// connection and completing the SSH handshake so sleeping or unreachable hosts
+// fail fast instead of blocking on the OS TCP retransmit timeout.
+const DefaultSSHTimeout = 10 * time.Second
+
+// sshDialTimeout is overridden in tests to exercise timeout behavior quickly.
+var sshDialTimeout = DefaultSSHTimeout
 
 // Executor abstracts command execution on a host. SSHConnection and
 // localConnection both implement this interface.
@@ -46,6 +55,7 @@ func newConnection(user, addr string) (*connection, error) {
 		User:            user,
 		Auth:            authMethods,
 		HostKeyCallback: hostKeyCallback,
+		Timeout:         sshDialTimeout,
 	}
 	// Prefer host-key algorithms already pinned in known_hosts (like OpenSSH)
 	// so verification uses the pinned key type instead of Go's default
@@ -56,7 +66,7 @@ func newConnection(user, addr string) (*connection, error) {
 		}
 	}
 
-	client, err := ssh.Dial("tcp", addr, cfg)
+	client, err := dialSSH("tcp", addr, cfg)
 	if err != nil {
 		host, _, splitErr := net.SplitHostPort(addr)
 		if splitErr != nil {
@@ -66,6 +76,29 @@ func newConnection(user, addr string) (*connection, error) {
 	}
 
 	return &connection{client: client}, nil
+}
+
+// dialSSH dials TCP and performs the SSH handshake within cfg.Timeout so a
+// sleeping host or stalled banner cannot hang past the configured timeout.
+// Once the handshake completes, the deadline is cleared so subsequent
+// long-running commands are unaffected.
+func dialSSH(network, addr string, cfg *ssh.ClientConfig) (*ssh.Client, error) {
+	rawConn, err := net.DialTimeout(network, addr, cfg.Timeout)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Timeout > 0 {
+		_ = rawConn.SetDeadline(time.Now().Add(cfg.Timeout))
+	}
+	c, chans, reqs, err := ssh.NewClientConn(rawConn, addr, cfg)
+	if err != nil {
+		_ = rawConn.Close()
+		return nil, err
+	}
+	if cfg.Timeout > 0 {
+		_ = rawConn.SetDeadline(time.Time{})
+	}
+	return ssh.NewClient(c, chans, reqs), nil
 }
 
 func (c *connection) Run(cmd string) (string, error) {

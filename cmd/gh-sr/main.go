@@ -85,6 +85,7 @@ With no subcommand, gh sr opens the interactive dashboard on a terminal; use gh 
 		updateCmd(),
 		removeCmd(),
 		serviceCmd(),
+		agentCmd(),
 		configCmd(),
 		dashboardCmd(),
 		hostsCmd(),

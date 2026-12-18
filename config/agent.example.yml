@@ -1,0 +1,46 @@
+# Example Railyard Node Agent configuration (~/.gh-sr/agent.yml)
+#
+# Run in foreground:
+#   gh sr agent run --config ~/.gh-sr/agent.yml
+#
+# Install OS-native supervisor:
+#   Linux:   gh sr agent install                  # systemd user unit + ghsr.slice
+#   macOS:   gh sr agent install                  # Aqua LaunchAgent (GUI Keychain/Xcode)
+#   Windows: gh sr agent install --interactive    # Session 1 GUI automation (WebView2/Flutter/capture)
+#            gh sr agent install --service        # Session 0 headless builds (AtStartup)
+
+control_plane_url: https://x1.tailnet.ts.net
+
+# Store the per-node Bearer token issued by Railyard in a mode-0600 file
+# (or export GH_SR_AGENT_TOKEN). Plaintext `token:` in YAML is rejected.
+token_file: ~/.gh-sr/agent.token
+
+# Optional node labels advertised to Railyard's fleet scheduler.
+# Defaults to [self-hosted, Linux|macOS|Windows, X64|ARM64].
+labels:
+  - self-hosted
+  - Linux
+  - X64
+  - ci
+
+# Maximum concurrent JIT jobs on this host.
+max_slots: 4
+
+# Base heartbeat/poll interval (overridden dynamically by control plane response).
+poll_interval_seconds: 5
+
+# Optional cache & runtime directories (defaults shown; shared with gh-sr).
+# work_root: ~/.gh-sr/agent
+# runner_cache_dir: ~/.gh-sr/runner-cache
+# tool_cache_dir: ~/.gh-sr/toolcache
+
+# Linux systemd cgroup slice limits applied by `gh sr agent install`.
+slice: ghsr.slice
+cpus: "16"
+memory_high: 32g
+memory: 40g
+io_weight: 50
+
+# Optional extra non-secret environment variables merged into every JIT job.
+# env:
+#   CARGO_NET_RETRY: "5"
