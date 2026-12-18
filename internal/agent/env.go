@@ -11,12 +11,13 @@ import (
 // secretEnvPrefixes lists environment variable prefixes/names that belong to
 // the node agent or control plane and must NEVER leak into CI job processes.
 var strippedSecretEnvKeys = map[string]bool{
-	EnvVarAgentToken:            true,
-	"INTERNAL_API_TOKEN":        true,
-	"RAILYARD_INTERNAL_TOKEN":   true,
-	"RAILYARD_NODE_AGENT_TOKEN": true,
-	"GH_TOKEN":                  true,
-	"GITHUB_TOKEN":              true,
+	EnvVarAgentToken:                 true,
+	"INTERNAL_API_TOKEN":             true,
+	"RAILYARD_INTERNAL_TOKEN":        true,
+	"RAILYARD_NODE_AGENT_TOKEN":      true,
+	"GH_TOKEN":                       true,
+	"GITHUB_TOKEN":                   true,
+	"ACTIONS_RUNNER_INPUT_JITCONFIG": true,
 }
 
 // SlotPaths describes the directory layout for one execution slot.
@@ -29,7 +30,7 @@ type SlotPaths struct {
 	CargoTargetDir string // <cache>/cargo-target
 	BundlePathDir  string // <cache>/bundle
 	HooksDir       string // <runner>/hooks
-	TempDir        string // <runner>/_temp
+	TempDir        string // <runner>/_work/_temp (actions/runner WellKnownDirectory.Temp)
 	WorkDir        string // <runner>/_work
 }
 
@@ -38,6 +39,7 @@ func PathsForSlot(workRoot string, slotIndex int) SlotPaths {
 	root := filepath.Join(workRoot, "slots", fmt.Sprintf("slot-%d", slotIndex))
 	runnerDir := filepath.Join(root, "runner")
 	cacheDir := filepath.Join(root, "cache")
+	workDir := filepath.Join(runnerDir, "_work")
 	return SlotPaths{
 		RootDir:        root,
 		RunnerDir:      runnerDir,
@@ -47,8 +49,8 @@ func PathsForSlot(workRoot string, slotIndex int) SlotPaths {
 		CargoTargetDir: filepath.Join(cacheDir, "cargo-target"),
 		BundlePathDir:  filepath.Join(cacheDir, "bundle"),
 		HooksDir:       filepath.Join(runnerDir, "hooks"),
-		TempDir:        filepath.Join(runnerDir, "_temp"),
-		WorkDir:        filepath.Join(runnerDir, "_work"),
+		TempDir:        filepath.Join(workDir, "_temp"),
+		WorkDir:        workDir,
 	}
 }
 

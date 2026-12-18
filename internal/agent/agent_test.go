@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,21 +26,30 @@ import (
 
 func createTestRunnerTarGz(t *testing.T, scriptBody string) []byte {
 	t.Helper()
+	return createTestRunnerTarGzFiles(t, map[string]string{
+		"run.sh": scriptBody,
+	})
+}
+
+func createTestRunnerTarGzFiles(t *testing.T, files map[string]string) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	gzw := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gzw)
 
-	content := []byte(scriptBody)
-	hdr := &tar.Header{
-		Name: "run.sh",
-		Mode: 0o755,
-		Size: int64(len(content)),
-	}
-	if err := tw.WriteHeader(hdr); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tw.Write(content); err != nil {
-		t.Fatal(err)
+	for name, body := range files {
+		content := []byte(body)
+		hdr := &tar.Header{
+			Name: name,
+			Mode: 0o755,
+			Size: int64(len(content)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(content); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := tw.Close(); err != nil {
 		t.Fatal(err)
@@ -50,6 +60,24 @@ func createTestRunnerTarGz(t *testing.T, scriptBody string) []byte {
 	return buf.Bytes()
 }
 
+func makeSampleEncodedJITConfig(t *testing.T, withBOM bool) string {
+	t.Helper()
+	runnerJSON := []byte(`{"agentId":1,"agentName":"x1-jit-42","disableUpdate":false}`)
+	if withBOM {
+		runnerJSON = append(append([]byte(nil), utf8BOM...), runnerJSON...)
+	}
+	outer := map[string]string{
+		".runner":                base64.StdEncoding.EncodeToString(runnerJSON),
+		".credentials":           base64.StdEncoding.EncodeToString([]byte(`{"scheme":"OAuth"}`)),
+		".credentials_rsaparams": base64.StdEncoding.EncodeToString([]byte(`{"d":"SECRET_RSA_KEY"}`)),
+	}
+	raw, err := json.Marshal(outer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(raw)
+}
+
 func TestAgent_EndToEndJITExecutionWithFakeRunnerScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake run.sh E2E test runs on Unix")
@@ -58,14 +86,19 @@ func TestAgent_EndToEndJITExecutionWithFakeRunnerScript(t *testing.T) {
 	tmp := t.TempDir()
 	markerFile := filepath.Join(tmp, "job-ran.txt")
 
-	// Fake actions/runner run.sh script that verifies:
-	// 1. --jitconfig <encoded> and --disableupdate flags are passed
-	// 2. Per-slot cache env vars & shared RUNNER_TOOL_CACHE are set
-	// 3. GH_SR_AGENT_TOKEN is NOT leaked
-	// 4. Writes a temp file inside _temp so we can verify post-job cleanup
-	fakeScript := fmt.Sprintf(`#!/bin/sh
+	// Fake actions/runner bin/Runner.Listener executable that verifies:
+	// 1. Invoked directly as `bin/Runner.Listener run` (NO invalid --disableupdate
+	//    flag and NO secret JIT payload exposed in argv/cmdline)
+	// 2. ACTIONS_RUNNER_INPUT_JITCONFIG env var is set with disableUpdate=true
+	// 3. Per-slot cache env vars & shared RUNNER_TOOL_CACHE are set
+	// 4. GH_SR_AGENT_TOKEN is NOT leaked
+	// 5. Writes a temp file inside _work/_temp (actions/runner WellKnownDirectory.Temp)
+	//    so we verify post-job _work/_temp cleanup
+	fakeListener := fmt.Sprintf(`#!/bin/sh
 set -e
-printf "ARGS=%%s\n" "$*" > %q
+printf "BIN=Runner.Listener\n" > %q
+printf "ARGS=%%s\n" "$*" >> %q
+printf "JIT_ENV=%%s\n" "${ACTIONS_RUNNER_INPUT_JITCONFIG:-}" >> %q
 printf "GOCACHE=%%s\n" "$GOCACHE" >> %q
 printf "PIP_CACHE_DIR=%%s\n" "$PIP_CACHE_DIR" >> %q
 printf "CARGO_TARGET_DIR=%%s\n" "$CARGO_TARGET_DIR" >> %q
@@ -73,12 +106,16 @@ printf "BUNDLE_PATH=%%s\n" "$BUNDLE_PATH" >> %q
 printf "RUNNER_TOOL_CACHE=%%s\n" "$RUNNER_TOOL_CACHE" >> %q
 printf "AGENT_TOKEN=%%s\n" "${GH_SR_AGENT_TOKEN:-}" >> %q
 printf "LEASE_CUSTOM=%%s\n" "${LEASE_CUSTOM:-}" >> %q
-mkdir -p _temp
-echo "scratch" > _temp/leftover.tmp
+mkdir -p _work/_temp
+echo "scratch" > _work/_temp/leftover.tmp
 exit 0
-`, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile)
+`, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile, markerFile)
 
-	archiveBytes := createTestRunnerTarGz(t, fakeScript)
+	archiveBytes := createTestRunnerTarGzFiles(t, map[string]string{
+		"bin/Runner.Listener": fakeListener,
+		"run.sh":              "#!/bin/sh\necho 'should not invoke run.sh when bin/Runner.Listener exists' >&2\nexit 99\n",
+	})
+	sampleJITConfig := makeSampleEncodedJITConfig(t, false)
 	var downloadHits atomic.Int32
 	archiveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downloadHits.Add(1)
@@ -142,7 +179,7 @@ exit 0
 				WorkflowName:     "CI",
 				JobName:          "test",
 				RunnerName:       "x1-jit-42",
-				EncodedJITConfig: "BASE64_JIT_PAYLOAD",
+				EncodedJITConfig: sampleJITConfig,
 				Labels:           []string{"self-hosted", "Linux", "X64", "ci"},
 				SlotIndex:        1,
 				Env:              map[string]string{"LEASE_CUSTOM": "hello-railyard"},
@@ -248,14 +285,16 @@ exit 0
 		t.Errorf("second lease update unexpected: %+v", leaseUpdates[1])
 	}
 
-	// Verify fake runner script observed exact flags, isolated caches, and no secret leak.
+	// Verify fake Runner.Listener observed direct `run` invocation, patched
+	// ACTIONS_RUNNER_INPUT_JITCONFIG env var, isolated caches, and no secret leak.
 	markerBytes, err := os.ReadFile(markerFile)
 	if err != nil {
 		t.Fatalf("reading marker file: %v", err)
 	}
 	marker := string(markerBytes)
 	for _, want := range []string{
-		"ARGS=--jitconfig BASE64_JIT_PAYLOAD --disableupdate",
+		"BIN=Runner.Listener\n",
+		"ARGS=run\n",
 		"GOCACHE=" + filepath.Join(cfg.WorkRoot, "slots", "slot-1", "cache", "go-build"),
 		"PIP_CACHE_DIR=" + filepath.Join(cfg.WorkRoot, "slots", "slot-1", "cache", "pip"),
 		"CARGO_TARGET_DIR=" + filepath.Join(cfg.WorkRoot, "slots", "slot-1", "cache", "cargo-target"),
@@ -268,11 +307,44 @@ exit 0
 			t.Errorf("fake runner output missing %q;\ngot:\n%s", want, marker)
 		}
 	}
+	if strings.Contains(marker, "--disableupdate") || strings.Contains(marker, "--jitconfig") {
+		t.Errorf("runner argv must not pass --disableupdate or --jitconfig on cmdline;\ngot:\n%s", marker)
+	}
+	// Verify ACTIONS_RUNNER_INPUT_JITCONFIG was delivered via env with disableUpdate=true.
+	var receivedJIT string
+	for line := range strings.SplitSeq(marker, "\n") {
+		if v, ok := strings.CutPrefix(line, "JIT_ENV="); ok {
+			receivedJIT = v
+			break
+		}
+	}
+	if receivedJIT == "" {
+		t.Fatalf("expected non-empty ACTIONS_RUNNER_INPUT_JITCONFIG in fake runner env")
+	}
+	outerRaw, err := base64.StdEncoding.DecodeString(receivedJIT)
+	if err != nil {
+		t.Fatalf("decoding received JIT_ENV: %v", err)
+	}
+	var outerMap map[string]string
+	if err := json.Unmarshal(outerRaw, &outerMap); err != nil {
+		t.Fatalf("unmarshaling outer JIT JSON: %v", err)
+	}
+	runnerRaw, err := base64.StdEncoding.DecodeString(outerMap[".runner"])
+	if err != nil {
+		t.Fatalf("decoding .runner entry: %v", err)
+	}
+	var runnerSettings map[string]any
+	if err := json.Unmarshal(runnerRaw, &runnerSettings); err != nil {
+		t.Fatalf("unmarshaling .runner JSON: %v", err)
+	}
+	if runnerSettings["disableUpdate"] != true {
+		t.Errorf("expected disableUpdate=true in .runner JIT config, got %+v", runnerSettings)
+	}
 
-	// Verify _temp was cleaned after the job finished.
-	tempLeftover := filepath.Join(cfg.WorkRoot, "slots", "slot-1", "runner", "_temp", "leftover.tmp")
+	// Verify _work/_temp was cleaned after the job finished.
+	tempLeftover := filepath.Join(cfg.WorkRoot, "slots", "slot-1", "runner", "_work", "_temp", "leftover.tmp")
 	if _, err := os.Stat(tempLeftover); !os.IsNotExist(err) {
-		t.Errorf("expected _temp/leftover.tmp to be cleaned post-job, stat err=%v", err)
+		t.Errorf("expected _work/_temp/leftover.tmp to be cleaned post-job, stat err=%v", err)
 	}
 
 	// Verify archive was cached under runner-cache and downloaded once.
@@ -827,4 +899,103 @@ func TestExtractArchive_ZipAndZipSlipProtection(t *testing.T) {
 	})
 
 	_ = strconv.Itoa(0)
+}
+
+func TestEnsureJITConfigDisableUpdate(t *testing.T) {
+	t.Run("patches disableUpdate=true preserving credentials and UTF-8 BOM", func(t *testing.T) {
+		for _, withBOM := range []bool{false, true} {
+			in := makeSampleEncodedJITConfig(t, withBOM)
+			out := ensureJITConfigDisableUpdate(in)
+
+			outerRaw, err := base64.StdEncoding.DecodeString(out)
+			if err != nil {
+				t.Fatalf("withBOM=%v: decoding outer: %v", withBOM, err)
+			}
+			var outer map[string]string
+			if err := json.Unmarshal(outerRaw, &outer); err != nil {
+				t.Fatalf("withBOM=%v: unmarshaling outer: %v", withBOM, err)
+			}
+			// Credentials entries must survive intact.
+			if outer[".credentials_rsaparams"] == "" || outer[".credentials"] == "" {
+				t.Fatalf("withBOM=%v: credentials lost in patched JIT config: %+v", withBOM, outer)
+			}
+			runnerRaw, err := base64.StdEncoding.DecodeString(outer[".runner"])
+			if err != nil {
+				t.Fatalf("withBOM=%v: decoding .runner: %v", withBOM, err)
+			}
+			if gotBOM := bytes.HasPrefix(runnerRaw, utf8BOM); gotBOM != withBOM {
+				t.Errorf("withBOM=%v: gotBOM=%v", withBOM, gotBOM)
+			}
+			var settings map[string]any
+			if err := json.Unmarshal(bytes.TrimPrefix(runnerRaw, utf8BOM), &settings); err != nil {
+				t.Fatalf("withBOM=%v: unmarshaling .runner: %v", withBOM, err)
+			}
+			if settings["disableUpdate"] != true {
+				t.Errorf("withBOM=%v: disableUpdate = %v, want true", withBOM, settings["disableUpdate"])
+			}
+			if settings["agentName"] != "x1-jit-42" {
+				t.Errorf("withBOM=%v: agentName = %v, want x1-jit-42", withBOM, settings["agentName"])
+			}
+		}
+	})
+
+	t.Run("passes through opaque non-JSON payloads unchanged", func(t *testing.T) {
+		if got := ensureJITConfigDisableUpdate("OPAQUE_TEST_PAYLOAD"); got != "OPAQUE_TEST_PAYLOAD" {
+			t.Errorf("got %q, want OPAQUE_TEST_PAYLOAD", got)
+		}
+	})
+}
+
+func TestBuildRunnerCommand(t *testing.T) {
+	t.Run("unix prefers bin/Runner.Listener run when present", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		listener := filepath.Join(binDir, "Runner.Listener")
+		if err := os.WriteFile(listener, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := buildRunnerCommand("linux", dir)
+		if cmd.Path != listener {
+			t.Errorf("Path = %q, want %q", cmd.Path, listener)
+		}
+		if strings.Join(cmd.Args, " ") != listener+" run" {
+			t.Errorf("Args = %v, want [%s run]", cmd.Args, listener)
+		}
+	})
+
+	t.Run("unix falls back to run.sh without --disableupdate", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := buildRunnerCommand("darwin", dir)
+		wantScript := filepath.Join(dir, "run.sh")
+		if cmd.Path != wantScript || len(cmd.Args) != 1 {
+			t.Errorf("got Path=%q Args=%v, want %q with no extra flags", cmd.Path, cmd.Args, wantScript)
+		}
+	})
+
+	t.Run("windows prefers bin/Runner.Listener.exe run when present", func(t *testing.T) {
+		dir := t.TempDir()
+		binDir := filepath.Join(dir, "bin")
+		if err := os.MkdirAll(binDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		listener := filepath.Join(binDir, "Runner.Listener.exe")
+		if err := os.WriteFile(listener, []byte("exe"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := buildRunnerCommand("windows", dir)
+		if cmd.Path != listener || strings.Join(cmd.Args, " ") != listener+" run" {
+			t.Errorf("got Path=%q Args=%v, want [%s run]", cmd.Path, cmd.Args, listener)
+		}
+	})
+
+	t.Run("windows falls back to cmd.exe /c run.cmd without --disableupdate", func(t *testing.T) {
+		dir := t.TempDir()
+		cmd := buildRunnerCommand("windows", dir)
+		if strings.Join(cmd.Args, " ") != "cmd.exe /c run.cmd" {
+			t.Errorf("Args = %v, want [cmd.exe /c run.cmd]", cmd.Args)
+		}
+	})
 }

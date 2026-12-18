@@ -55,10 +55,16 @@ func TestFindWorkOrphansInProc_StrictlyScopedToWorkDir(t *testing.T) {
 	siblingDir := workDir + "-other"
 	_ = os.MkdirAll(siblingDir, 0o755)
 	makeProc("1007", "ruby", siblingDir, "ruby\x00"+siblingDir+"/a.rb")
+	// 1008: Flag sibling prefix trap (--dir=<workDir>-other/file) -> MUST NOT match!
+	makeProc("1008", "ruby", otherDir, "ruby\x00--dir="+siblingDir+"/file")
+	// 1009: Flag sibling exact prefix trap (--dir=<workDir>-other) -> MUST NOT match!
+	makeProc("1009", "ruby", otherDir, "ruby\x00--dir="+siblingDir)
+	// 1010: Exact flag match (--dir=<workDir>) -> MUST match!
+	makeProc("1010", "ruby", otherDir, "ruby\x00--dir="+workDir)
 
 	got := findWorkOrphansInProc(procRoot, workDir, 1006)
 	slices.Sort(got)
-	want := []int{1001, 1002}
+	want := []int{1001, 1002, 1010}
 	if !slices.Equal(got, want) {
 		t.Fatalf("findWorkOrphansInProc() = %v, want %v", got, want)
 	}

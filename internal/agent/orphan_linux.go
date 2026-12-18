@@ -120,7 +120,7 @@ func procOwnedByWorkDir(pidDir, resolvedWork string) bool {
 			continue
 		}
 		arg := string(argBytes)
-		if arg == resolvedWork || strings.HasPrefix(arg, workPrefix) || strings.Contains(arg, "="+resolvedWork) || strings.Contains(arg, workPrefix) {
+		if arg == resolvedWork || strings.HasPrefix(arg, workPrefix) || strings.HasSuffix(arg, "="+resolvedWork) || strings.Contains(arg, workPrefix) {
 			return true
 		}
 	}

@@ -1,7 +1,10 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +15,10 @@ import (
 	"runtime"
 	"strings"
 )
+
+const jitConfigEnvKey = "ACTIONS_RUNNER_INPUT_JITCONFIG"
+
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
 
 // ExecResult summarizes the execution of a single JIT runner lease.
 type ExecResult struct {
@@ -25,10 +32,11 @@ type JobExecutor interface {
 	Execute(ctx context.Context, slotIndex int, lease *Lease, targetRunnerVersion string) ExecResult
 }
 
-// JITExecutor runs official actions/runner binaries in JIT mode
-// (`--jitconfig <encoded> --disableupdate`) with per-slot cache isolation,
-// OS-native process tree cleanup (Win32 Job Objects on Windows, safe _work
-// /proc sweep on Linux), and _temp cleanup.
+// JITExecutor runs official actions/runner binaries in JIT mode using
+// ACTIONS_RUNNER_INPUT_JITCONFIG (with disableUpdate enforced inside the
+// .runner JIT payload), per-slot cache isolation, OS-native process tree
+// cleanup (Win32 Job Objects on Windows, safe _work /proc sweep on Linux),
+// and _work/_temp cleanup.
 type JITExecutor struct {
 	Cfg         *Config
 	Cache       *RunnerCache
@@ -50,9 +58,8 @@ func NewJITExecutor(cfg *Config, cache *RunnerCache, logger *slog.Logger) *JITEx
 	}
 }
 
-// Execute prepares the slot runtime, launches actions/runner with --jitconfig
-// and --disableupdate, enforces process-tree containment, and performs safe
-// post-job cleanup.
+// Execute prepares the slot runtime, launches actions/runner in JIT mode,
+// enforces process-tree containment, and performs safe post-job cleanup.
 func (e *JITExecutor) Execute(ctx context.Context, slotIndex int, lease *Lease, targetRunnerVersion string) ExecResult {
 	if lease == nil {
 		return ExecResult{ExitCode: -1, Err: fmt.Errorf("nil lease")}
@@ -84,8 +91,18 @@ func (e *JITExecutor) Execute(ctx context.Context, slotIndex int, lease *Lease, 
 		goOS = runtime.GOOS
 	}
 
+	// Pass the JIT config via ACTIONS_RUNNER_INPUT_JITCONFIG (standard upstream
+	// actions/runner & ARC convention: Runner.Listener reads, masks, and scrubs
+	// it from env), avoiding leaking embedded RSA credentials in ps /proc/cmdline
+	// and avoiding Windows cmd.exe delimiter/length limits. Also inject
+	// disableUpdate: true into the .runner JSON inside the JIT blob so
+	// Runner.Listener suppresses runner self-updates cleanly without passing
+	// config-only CLI flags to `run`.
+	jitConfig := ensureJITConfigDisableUpdate(lease.EncodedJITConfig)
 	env := BuildSlotEnv(os.Environ(), goOS, homeDir, paths, e.Cfg.ToolCacheDir, e.Cfg.Env, lease.Env)
-	cmd := buildRunnerCommand(goOS, paths.RunnerDir, lease.EncodedJITConfig)
+	env = append(env, jitConfigEnvKey+"="+jitConfig)
+
+	cmd := buildRunnerCommand(goOS, paths.RunnerDir)
 	cmd.Env = env
 
 	// Open per-lease log file under <slotRoot>/logs/ so operators can inspect
@@ -166,16 +183,83 @@ func (e *JITExecutor) Execute(ctx context.Context, slotIndex int, lease *Lease, 
 	}
 }
 
-// buildRunnerCommand builds the OS-native actions/runner JIT command with
-// --disableupdate so runner self-updates never abort 1-shot JIT leases.
-func buildRunnerCommand(goOS, runnerDir, encodedJITConfig string) *exec.Cmd {
+// buildRunnerCommand prefers invoking `bin/Runner.Listener[.exe] run` directly
+// when present in runnerDir. Direct invocation preserves real Runner.Listener
+// exit codes (such as 1=TerminatedError and 5=SessionConflict, which run.sh /
+// run.cmd swallow as 0) and avoids run.sh's retry loop on exit codes 2/3/4.
+// Falls back to run.sh / run.cmd when bin/Runner.Listener is absent (e.g.
+// lightweight test fixtures). Never passes --disableupdate on the CLI, as
+// actions/runner rejects --disableupdate on `run` (only valid for `config`).
+func buildRunnerCommand(goOS, runnerDir string) *exec.Cmd {
+	listenerName := "Runner.Listener"
 	if goOS == "windows" {
-		cmd := exec.Command("cmd.exe", "/c", "run.cmd", "--jitconfig", encodedJITConfig, "--disableupdate")
+		listenerName = "Runner.Listener.exe"
+	}
+	listenerPath := filepath.Join(runnerDir, "bin", listenerName)
+	if info, err := os.Stat(listenerPath); err == nil && !info.IsDir() {
+		cmd := exec.Command(listenerPath, "run")
+		cmd.Dir = runnerDir
+		return cmd
+	}
+
+	if goOS == "windows" {
+		cmd := exec.Command("cmd.exe", "/c", "run.cmd")
 		cmd.Dir = runnerDir
 		return cmd
 	}
 	script := filepath.Join(runnerDir, "run.sh")
-	cmd := exec.Command(script, "--jitconfig", encodedJITConfig, "--disableupdate")
+	cmd := exec.Command(script)
 	cmd.Dir = runnerDir
 	return cmd
+}
+
+// ensureJITConfigDisableUpdate parses an official GitHub Actions base64
+// encoded_jit_config JSON map ({".runner": "<b64>", ...}) and sets
+// `"disableUpdate": true` inside the `.runner` JSON entry so Runner.Listener
+// suppresses runner self-updates during single-shot JIT execution. If encoded
+// is not a valid base64 JSON JIT payload (e.g. opaque unit-test strings), it
+// returns encoded unchanged.
+func ensureJITConfigDisableUpdate(encoded string) string {
+	trimmed := strings.TrimSpace(encoded)
+	if trimmed == "" {
+		return encoded
+	}
+	outerBytes, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		return encoded
+	}
+	var outer map[string]string
+	if err := json.Unmarshal(outerBytes, &outer); err != nil {
+		return encoded
+	}
+	runnerB64, ok := outer[".runner"]
+	if !ok || runnerB64 == "" {
+		return encoded
+	}
+	runnerRaw, err := base64.StdEncoding.DecodeString(runnerB64)
+	if err != nil {
+		return encoded
+	}
+	hasBOM := bytes.HasPrefix(runnerRaw, utf8BOM)
+	jsonBody := bytes.TrimPrefix(runnerRaw, utf8BOM)
+
+	var runnerSettings map[string]any
+	if err := json.Unmarshal(jsonBody, &runnerSettings); err != nil {
+		return encoded
+	}
+	runnerSettings["disableUpdate"] = true
+	patchedRunner, err := json.Marshal(runnerSettings)
+	if err != nil {
+		return encoded
+	}
+	if hasBOM {
+		patchedRunner = append(append([]byte(nil), utf8BOM...), patchedRunner...)
+	}
+	outer[".runner"] = base64.StdEncoding.EncodeToString(patchedRunner)
+
+	patchedOuter, err := json.Marshal(outer)
+	if err != nil {
+		return encoded
+	}
+	return base64.StdEncoding.EncodeToString(patchedOuter)
 }

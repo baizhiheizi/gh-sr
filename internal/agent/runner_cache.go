@@ -280,14 +280,23 @@ func (rc *RunnerCache) PrepareSlotRuntime(ctx context.Context, paths SlotPaths, 
 	}
 
 	entryScript := "run.sh"
+	listenerBin := filepath.Join("bin", "Runner.Listener")
 	if rc.OS == "windows" {
 		entryScript = "run.cmd"
+		listenerBin = filepath.Join("bin", "Runner.Listener.exe")
 	}
 
 	needsExtract := true
 	if stampBytes, err := os.ReadFile(filepath.Join(paths.RunnerDir, runnerVersionStampFile)); err == nil {
 		if strings.TrimSpace(string(stampBytes)) == resolved {
-			if info, serr := os.Stat(filepath.Join(paths.RunnerDir, entryScript)); serr == nil && !info.IsDir() {
+			hasEntry := false
+			for _, candidate := range []string{listenerBin, entryScript} {
+				if info, serr := os.Stat(filepath.Join(paths.RunnerDir, candidate)); serr == nil && !info.IsDir() {
+					hasEntry = true
+					break
+				}
+			}
+			if hasEntry {
 				needsExtract = false
 			}
 		}
