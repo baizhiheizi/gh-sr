@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -150,6 +151,46 @@ func TestNewConnectionDial(t *testing.T) {
 		}
 		if strings.Contains(msg, "known_hosts") {
 			t.Fatalf("error %q unexpectedly carries a known_hosts hint", msg)
+		}
+	})
+
+	t.Run("stalled handshake times out within sshDialTimeout", func(t *testing.T) {
+		testutil.InstallClientKey(t)
+		oldTimeout := sshDialTimeout
+		sshDialTimeout = 150 * time.Millisecond
+		t.Cleanup(func() { sshDialTimeout = oldTimeout })
+
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		accepted := make(chan net.Conn, 1)
+		go func() {
+			c, err := ln.Accept()
+			if err == nil {
+				accepted <- c
+			}
+		}()
+		t.Cleanup(func() {
+			select {
+			case c := <-accepted:
+				_ = c.Close()
+			default:
+			}
+		})
+
+		start := time.Now()
+		_, err = newConnection("root", ln.Addr().String())
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("newConnection to stalled listener = nil error, want timeout failure")
+		}
+		if elapsed > 2*time.Second {
+			t.Fatalf("newConnection took %v, want fast failure near %v", elapsed, sshDialTimeout)
+		}
+		if !strings.Contains(err.Error(), "SSH dial root@"+ln.Addr().String()) {
+			t.Fatalf("error %q missing SSH dial prefix", err.Error())
 		}
 	})
 }

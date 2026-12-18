@@ -120,16 +120,15 @@ func TestSetup_DedupesMultipleRunnersOnSameHost(t *testing.T) {
 	if c := strings.Count(out, "Setup complete."); c != 1 {
 		t.Errorf("expected exactly 1 'Setup complete.' footer; got %d\n%s", c, out)
 	}
-	// Sanity: connectHostFn was invoked exactly once for h1 (dedup is also
-	// observed in the connect path, not just the banner).
-	connectCalls := 0
-	for _, c := range exec.Calls {
-		if c == "" {
-			continue
+	// Verify all three pools on h1 were actually passed to mgr.Setup (regression
+	// guard for the hostsDone[rc.Host] dedup bug that previously skipped every
+	// pool after the first on the same host).
+	joinedCalls := strings.Join(exec.Calls, "\n")
+	for _, wantName := range []string{"ci-1", "ci-2", "ci-3"} {
+		if !strings.Contains(joinedCalls, wantName) {
+			t.Errorf("expected setup commands for pool %q on shared host h1; calls:\n%s", wantName, joinedCalls)
 		}
-		connectCalls++
 	}
-	_ = connectCalls // not a strict assertion — Setup issues multiple h.Run calls per setupContainer; we rely on the banner count above.
 }
 
 // TestSetup_DedupPreservesFirstEncounterOrder pins that dedup keeps the
@@ -463,5 +462,48 @@ func TestSetup_ConsumesConfigBuiltManager(t *testing.T) {
 	}
 	if mgr.NPMRegistry != "https://registry.npmmirror.com" {
 		t.Errorf("NPMRegistry clobbered by Setup: %q", mgr.NPMRegistry)
+	}
+}
+
+// TestSetup_MultiPoolSameHostSetsUpAllPools verifies that multiple runner pools
+// targeting the same host each invoke mgr.Setup over a single host connection.
+func TestSetup_MultiPoolSameHostSetsUpAllPools(t *testing.T) {
+	t.Parallel()
+
+	var connects atomic.Int32
+	exec := newSetupMockExecutor()
+	connectHostMu.Lock()
+	old := connectHostFn
+	t.Cleanup(func() {
+		connectHostFn = old
+		connectHostMu.Unlock()
+	})
+	connectHostFn = func(hostName string, hcfg config.HostConfig) (*host.Host, error) {
+		connects.Add(1)
+		h := host.NewHost(hostName, hcfg)
+		h.SetConn(exec)
+		return h, nil
+	}
+
+	ts := newSetupGitHubHTTPServer(t, "v2.330.0", "REG_TOKEN")
+	mgr := &runner.Manager{GitHub: runner.NewGitHubClientWithHTTP("pat", ts.Client(), ts.URL)}
+	cfg := cfgWithLocalHost("h1")
+	cfg.Runners = []config.RunnerConfig{
+		{Name: "pool-a", Repo: "o/repo-a", Host: "h1"},
+		{Name: "pool-b", Repo: "o/repo-b", Host: "h1"},
+	}
+
+	var buf bytes.Buffer
+	if err := Setup(&buf, cfg, mgr, "", "", nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := connects.Load(); got != 1 {
+		t.Errorf("expected 1 host connection for 2 pools on h1; got %d", got)
+	}
+	joined := strings.Join(exec.Calls, "\n")
+	for _, want := range []string{"pool-a", "pool-b"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected pool %q to be configured; calls:\n%s", want, joined)
+		}
 	}
 }

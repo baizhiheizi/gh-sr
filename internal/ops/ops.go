@@ -217,16 +217,10 @@ func Setup(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, fil
 	if err != nil {
 		return err
 	}
-	hostsDone := map[string]bool{}
-	for _, rc := range runners {
-		if hostsDone[rc.Host] {
-			continue
-		}
-		hostsDone[rc.Host] = true
-		hcfg := cfg.Hosts[rc.Host]
-
-		writeHostBanner(w, "Setting up on "+rc.Host, hcfg.Addr)
-		if err := setupHost(w, cfg, mgr, rc); err != nil {
+	for _, g := range groupRunnersByHost(runners) {
+		hcfg := cfg.Hosts[g.name]
+		writeHostBanner(w, "Setting up on "+g.name, hcfg.Addr)
+		if err := setupHostGroup(w, cfg, mgr, g); err != nil {
 			return err
 		}
 	}
@@ -236,13 +230,18 @@ func Setup(w io.Writer, cfg *config.Config, mgr *runner.Manager, filterHost, fil
 	return nil
 }
 
-func setupHost(w io.Writer, cfg *config.Config, mgr *runner.Manager, rc config.RunnerConfig) error {
-	h, err := connectHostFn(rc.Host, cfg.Hosts[rc.Host])
+func setupHostGroup(_ io.Writer, cfg *config.Config, mgr *runner.Manager, g hostGroup) error {
+	h, err := connectHostFn(g.name, cfg.Hosts[g.name])
 	if err != nil {
 		return err
 	}
 	defer h.Close()
-	return mgr.Setup(h, rc)
+	for _, rc := range g.runners {
+		if err := mgr.Setup(h, rc); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Up starts runners, automatically running setup first if needed.
