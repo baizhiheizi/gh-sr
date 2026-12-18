@@ -68,6 +68,19 @@ func linuxSvcAndAutostartProbe(h *host.Host, instanceName string) (svcSh bool, k
 // posixSingleQuote and writeRemoteBytes were moved to internal/hostshell.
 // Call sites use hostshell.PosixSingleQuote and hostshell.WriteRemoteBytes directly.
 
+// RunnerArchiveURL returns the official GitHub Actions runner release archive
+// URL for the given runner version, Go OS ("linux", "darwin", "windows"), and
+// Go or GitHub arch ("amd64"/"x64", "arm64").
+func RunnerArchiveURL(version, goOS, arch string) string {
+	return runnerTarballURL(version, goOS, archForGitHub(arch))
+}
+
+// ArchForGitHub converts a Go GOARCH value to the GitHub Actions runner arch
+// naming ("amd64" -> "x64", "arm64" -> "arm64").
+func ArchForGitHub(arch string) string {
+	return archForGitHub(arch)
+}
+
 func runnerTarballURL(version, osName, arch string) string {
 	switch osName {
 	case "darwin":
