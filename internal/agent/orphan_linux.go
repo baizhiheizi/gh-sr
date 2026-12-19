@@ -28,6 +28,9 @@ var allowlistedOrphanComms = map[string]bool{
 	"gradle":          true,
 	"java":            true,
 	"node":            true,
+	"cargo":           true,
+	"rustc":           true,
+	"go":              true,
 }
 
 func sweepWorkOrphans(workDir string, logger *slog.Logger) int {

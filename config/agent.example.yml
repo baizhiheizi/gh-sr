@@ -44,3 +44,24 @@ io_weight: 50
 # Optional extra non-secret environment variables merged into every JIT job.
 # env:
 #   CARGO_NET_RETRY: "5"
+
+# Opt-in remote verification execution (polled ONLY when idle after CI leases
+# return 204 No Content). Commands are strictly allowlisted locally by preset
+# name — remote requests can NEVER execute arbitrary shell commands.
+# Security note: presets invoke repo-supplied scripts/build tools (e.g.
+# ./bin/ci, cargo) as the agent OS user (same trust model as JIT CI jobs).
+# Enable only for trusted control planes, or run under a dedicated OS user.
+verify:
+  enabled: false
+  # Persistent incremental checkout directory (preserves ignored build caches).
+  # Defaults to ~/.gh-sr/agent/verify on Unix or C:\ry-verify\agent on Windows.
+  # work_dir: ~/.gh-sr/agent/verify
+  # Cap captured stdout+stderr tail to the last 64 KiB of valid UTF-8.
+  max_output_bytes: 65536
+  # Statically allowlisted local preset commands (argv list; no shell eval).
+  # Defaults invoke ./bin/ci (Unix) or bin\ci.ps1 (Windows), falling back to
+  # `cargo check|build|test` when Cargo.toml is present and ./bin/ci is absent.
+  # presets:
+  #   check: ["./bin/ci"]
+  #   build: ["./bin/ci"]
+  #   test: ["./bin/ci"]

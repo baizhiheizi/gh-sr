@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -29,7 +31,83 @@ const (
 	// DefaultLinuxSlice is the default systemd slice grouping CI runner jobs
 	// on Linux hosts so builds cannot starve host services.
 	DefaultLinuxSlice = "ghsr.slice"
+
+	// DefaultVerifyMaxOutputBytes caps verification output_tail to the last
+	// 64 KiB of valid UTF-8.
+	DefaultVerifyMaxOutputBytes = 65536
+
+	// DefaultVerifyWindowsWorkDir is a short root path used on Windows to avoid
+	// MAX_PATH (260-char) build failures with Cargo/Flutter/Gradle checkouts.
+	DefaultVerifyWindowsWorkDir = `C:\ry-verify\agent`
+
+	// DefaultVerifyTimeoutSeconds is used when a verification lease does not
+	// specify a positive timeout_seconds value.
+	DefaultVerifyTimeoutSeconds = 300
+
+	// MaxVerifyTimeoutSeconds bounds verification lease timeouts locally so a
+	// misconfigured or hostile control plane cannot pin a slot indefinitely.
+	MaxVerifyTimeoutSeconds = 24 * 60 * 60
 )
+
+var validPresetNameRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// VerifyConfig holds opt-in local verification runner settings under `verify:`
+// in ~/.gh-sr/agent.yml. Commands are strictly allowlisted locally; remote
+// requests can only select a preset name from Presets.
+type VerifyConfig struct {
+	Enabled        bool                `yaml:"enabled,omitempty"`
+	WorkDir        string              `yaml:"work_dir,omitempty"`
+	MaxOutputBytes int                 `yaml:"max_output_bytes,omitempty"`
+	Presets        map[string][]string `yaml:"presets,omitempty"`
+
+	// defaultPresets tracks whether Presets were auto-populated by ApplyDefaults
+	// (enabling safe Cargo.toml fallback when ./bin/ci is absent) rather than
+	// explicitly configured in agent.yml.
+	defaultPresets bool `yaml:"-"`
+}
+
+// SupportedPresets returns the allowlisted verification preset names in a
+// deterministic order (check, build, test first, then any remaining sorted).
+func (v *VerifyConfig) SupportedPresets() []string {
+	if v == nil || len(v.Presets) == 0 {
+		return nil
+	}
+	standard := []string{"check", "build", "test"}
+	seen := make(map[string]bool, len(v.Presets))
+	out := make([]string, 0, len(v.Presets))
+	for _, name := range standard {
+		if len(v.Presets[name]) > 0 {
+			out = append(out, name)
+			seen[name] = true
+		}
+	}
+	var extra []string
+	for name, argv := range v.Presets {
+		if !seen[name] && len(argv) > 0 {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(extra)
+	return append(out, extra...)
+}
+
+// DefaultVerifyPresets returns the safe default local verification presets for
+// the given GOOS (invoking the repository's ./bin/ci on Unix or bin\ci.ps1 on
+// Windows).
+func DefaultVerifyPresets(goOS string) map[string][]string {
+	if strings.EqualFold(goOS, "windows") {
+		return map[string][]string{
+			"check": {"powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `bin\ci.ps1`},
+			"build": {"powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `bin\ci.ps1`},
+			"test":  {"powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", `bin\ci.ps1`},
+		}
+	}
+	return map[string][]string{
+		"check": {"./bin/ci"},
+		"build": {"./bin/ci"},
+		"test":  {"./bin/ci"},
+	}
+}
 
 // Config holds the local Railyard node agent configuration loaded from
 // ~/.gh-sr/agent.yml (or --config / GH_SR_AGENT_CONFIG).
@@ -46,6 +124,7 @@ type Config struct {
 	RunnerCacheDir      string            `yaml:"runner_cache_dir,omitempty"`
 	ToolCacheDir        string            `yaml:"tool_cache_dir,omitempty"`
 	Env                 map[string]string `yaml:"env,omitempty"`
+	Verify              VerifyConfig      `yaml:"verify,omitempty"`
 
 	// Linux systemd supervisor options (used by `gh sr agent install`).
 	CPUs       string `yaml:"cpus,omitempty"`
@@ -112,6 +191,7 @@ func (c *Config) ApplyDefaults() error {
 	c.WorkRoot = expandHome(strings.TrimSpace(c.WorkRoot))
 	c.RunnerCacheDir = expandHome(strings.TrimSpace(c.RunnerCacheDir))
 	c.ToolCacheDir = expandHome(strings.TrimSpace(c.ToolCacheDir))
+	c.Verify.WorkDir = expandHome(strings.TrimSpace(c.Verify.WorkDir))
 
 	if c.NodeName == "" {
 		if hn, err := os.Hostname(); err == nil {
@@ -143,6 +223,23 @@ func (c *Config) ApplyDefaults() error {
 			c.ToolCacheDir = filepath.Join(srDir, "toolcache")
 		}
 	}
+
+	if c.Verify.WorkDir == "" {
+		if strings.EqualFold(c.OS, "windows") {
+			c.Verify.WorkDir = DefaultVerifyWindowsWorkDir
+		} else if c.WorkRoot != "" {
+			c.Verify.WorkDir = filepath.Join(c.WorkRoot, "verify")
+		} else if err == nil {
+			c.Verify.WorkDir = filepath.Join(srDir, "agent", "verify")
+		}
+	}
+	if c.Verify.MaxOutputBytes == 0 {
+		c.Verify.MaxOutputBytes = DefaultVerifyMaxOutputBytes
+	}
+	if len(c.Verify.Presets) == 0 {
+		c.Verify.Presets = DefaultVerifyPresets(c.OS)
+		c.Verify.defaultPresets = true
+	}
 	return nil
 }
 
@@ -171,7 +268,46 @@ func (c *Config) Validate() error {
 	if c.TokenFile == "" && strings.TrimSpace(os.Getenv(EnvVarAgentToken)) == "" {
 		return fmt.Errorf("either token_file or %s must be configured", EnvVarAgentToken)
 	}
+	if err := c.validateVerify(); err != nil {
+		return err
+	}
 	return nil
+}
+
+func (c *Config) validateVerify() error {
+	if c.Verify.MaxOutputBytes < 0 || c.Verify.MaxOutputBytes > DefaultVerifyMaxOutputBytes {
+		return fmt.Errorf("verify.max_output_bytes must be between 1 and %d (got %d)", DefaultVerifyMaxOutputBytes, c.Verify.MaxOutputBytes)
+	}
+	for name, argv := range c.Verify.Presets {
+		if !validPresetNameRe.MatchString(name) {
+			return fmt.Errorf("verify.presets contains invalid preset name %q (must match ^[a-z0-9_-]+$)", name)
+		}
+		if len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+			return fmt.Errorf("verify.presets.%s must specify a non-empty command argv", name)
+		}
+		if containsDotDotSegment(argv[0]) {
+			return fmt.Errorf("verify.presets.%s command %q must not contain path traversal segments", name, argv[0])
+		}
+	}
+	if c.Verify.Enabled {
+		if strings.TrimSpace(c.Verify.WorkDir) == "" {
+			return fmt.Errorf("verify.work_dir is required when verify.enabled is true")
+		}
+		if len(c.Verify.Presets) == 0 {
+			return fmt.Errorf("verify.presets must define at least one allowlisted preset when verify.enabled is true")
+		}
+	}
+	return nil
+}
+
+func containsDotDotSegment(p string) bool {
+	normalized := strings.ReplaceAll(p, `\`, "/")
+	for _, seg := range strings.Split(normalized, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveToken loads the Railyard Bearer token from GH_SR_AGENT_TOKEN or

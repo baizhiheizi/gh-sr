@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"os"
 	"strings"
 	"time"
 )
 
 const (
-	defaultControlPlaneTimeout = 30 * time.Second
-	maxAPIResponseBytes        = 1 << 20 // 1 MiB
+	defaultControlPlaneTimeout      = 30 * time.Second
+	maxAPIResponseBytes             = 1 << 20   // 1 MiB
+	defaultMaxVerificationBundleLen = 256 << 20 // 256 MiB
 )
 
 // MetricsPayload matches Railyard's POST /nodes/api/v1/heartbeats metrics object.
@@ -79,6 +82,39 @@ type LeaseUpdateResponse struct {
 	Status  string `json:"status"`
 }
 
+// VerificationLeaseRequest is sent to POST /nodes/api/v1/verifications/lease.
+type VerificationLeaseRequest struct {
+	AvailableSlots   int      `json:"available_slots"`
+	SupportedPresets []string `json:"supported_presets"`
+}
+
+// VerificationLease is returned by POST /nodes/api/v1/verifications/lease (200 OK).
+type VerificationLease struct {
+	VerificationID int64  `json:"verification_id"`
+	RepoKey        string `json:"repo_key"`
+	RepoName       string `json:"repo_name"`
+	Preset         string `json:"preset"`
+	BaseRef        string `json:"base_ref"`
+	BundleURL      string `json:"bundle_url"`
+	DiffPatch      string `json:"diff_patch"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+}
+
+// VerificationUpdateRequest is sent to PATCH /nodes/api/v1/verifications/:id.
+type VerificationUpdateRequest struct {
+	Status          string  `json:"status"` // "running" | "completed" | "failed" | "timed_out" | "cancelled"
+	ExitCode        *int    `json:"exit_code,omitempty"`
+	DurationSeconds *int    `json:"duration_seconds,omitempty"`
+	OutputTail      *string `json:"output_tail,omitempty"`
+	Error           *string `json:"error"`
+}
+
+// VerificationUpdateResponse is returned by PATCH /nodes/api/v1/verifications/:id (200 OK).
+type VerificationUpdateResponse struct {
+	VerificationID int64  `json:"verification_id"`
+	Status         string `json:"status"`
+}
+
 // HTTPError represents a non-2xx response from the Railyard control plane.
 type HTTPError struct {
 	Method     string
@@ -112,14 +148,18 @@ type ControlPlane interface {
 	Heartbeat(ctx context.Context, req HeartbeatRequest) (*HeartbeatResponse, error)
 	AcquireLease(ctx context.Context, availableSlots int) (*Lease, error)
 	UpdateLease(ctx context.Context, leaseID int64, req LeaseUpdateRequest) (*LeaseUpdateResponse, error)
+	RequestVerificationLease(ctx context.Context, availableSlots int, supportedPresets []string) (*VerificationLease, error)
+	DownloadVerificationBundle(ctx context.Context, bundleURL, destDir string) (string, error)
+	UpdateVerificationStatus(ctx context.Context, verificationID int64, req VerificationUpdateRequest) (*VerificationUpdateResponse, error)
 }
 
 // Client is the HTTP client for Railyard's `/nodes/api/v1/*` API.
 type Client struct {
-	baseURL      string
-	token        string
-	agentVersion string
-	httpClient   *http.Client
+	baseURL        string
+	token          string
+	agentVersion   string
+	httpClient     *http.Client
+	MaxBundleBytes int64 // optional cap override for verification bundle downloads (defaults to 256 MiB)
 }
 
 // NewClient constructs a Railyard Node API client.
@@ -174,6 +214,147 @@ func (c *Client) AcquireLease(ctx context.Context, availableSlots int) (*Lease, 
 func (c *Client) UpdateLease(ctx context.Context, leaseID int64, req LeaseUpdateRequest) (*LeaseUpdateResponse, error) {
 	path := fmt.Sprintf("/nodes/api/v1/leases/%d", leaseID)
 	var out LeaseUpdateResponse
+	status, err := c.doJSON(ctx, http.MethodPatch, path, req, &out)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, &HTTPError{Method: http.MethodPatch, Path: path, StatusCode: status}
+	}
+	return &out, nil
+}
+
+// RequestVerificationLease polls POST /nodes/api/v1/verifications/lease for a
+// remote verification task. Returns (nil, nil) on 204 No Content.
+func (c *Client) RequestVerificationLease(ctx context.Context, availableSlots int, supportedPresets []string) (*VerificationLease, error) {
+	if supportedPresets == nil {
+		supportedPresets = []string{}
+	}
+	var out VerificationLease
+	status, err := c.doJSON(ctx, http.MethodPost, "/nodes/api/v1/verifications/lease", VerificationLeaseRequest{
+		AvailableSlots:   availableSlots,
+		SupportedPresets: supportedPresets,
+	}, &out)
+	if err != nil {
+		return nil, err
+	}
+	if status == http.StatusNoContent {
+		return nil, nil
+	}
+	if status != http.StatusOK {
+		return nil, &HTTPError{Method: http.MethodPost, Path: "/nodes/api/v1/verifications/lease", StatusCode: status}
+	}
+	return &out, nil
+}
+
+// DownloadVerificationBundle streams a git bundle from bundleURL (resolved
+// relative to control_plane_url and restricted to the same origin) to a new
+// temporary file in destDir, enforcing a maximum download size cap.
+func (c *Client) DownloadVerificationBundle(ctx context.Context, bundleURL, destDir string) (string, error) {
+	rawRef := strings.TrimSpace(bundleURL)
+	if rawRef == "" {
+		return "", fmt.Errorf("verification bundle_url is empty")
+	}
+	baseParsed, err := url.Parse(c.baseURL)
+	if err != nil || baseParsed.Scheme == "" || baseParsed.Host == "" {
+		return "", fmt.Errorf("invalid control_plane_url %q", c.baseURL)
+	}
+	refParsed, err := url.Parse(rawRef)
+	if err != nil {
+		return "", fmt.Errorf("parsing verification bundle_url %q: %w", rawRef, err)
+	}
+	resolved := baseParsed.ResolveReference(refParsed)
+	if !strings.EqualFold(resolved.Scheme, baseParsed.Scheme) || !strings.EqualFold(resolved.Host, baseParsed.Host) {
+		return "", fmt.Errorf("verification bundle_url %q resolves outside control_plane_url origin", rawRef)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, resolved.String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("building bundle download request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("User-Agent", "gh-sr-agent/"+c.agentVersion)
+
+	// Shallow-copy client without the short 30s API timeout so large bundles
+	// rely on ctx's deadline while preserving custom TLS/Transport settings.
+	dlClient := *c.httpClient
+	dlClient.Timeout = 0
+	// Prevent redirects from leaking the Bearer token to another origin.
+	dlClient.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("stopped after 5 redirects")
+		}
+		if !strings.EqualFold(r.URL.Scheme, baseParsed.Scheme) || !strings.EqualFold(r.URL.Host, baseParsed.Host) {
+			return fmt.Errorf("refusing cross-origin redirect to %s", r.URL.Host)
+		}
+		return nil
+	}
+
+	resp, err := dlClient.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("GET %s: %w", resolved.Path, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxAPIResponseBytes))
+		return "", &HTTPError{
+			Method:     http.MethodGet,
+			Path:       resolved.Path,
+			StatusCode: resp.StatusCode,
+			Body:       string(raw),
+		}
+	}
+
+	maxBytes := c.MaxBundleBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxVerificationBundleLen
+	}
+	if resp.ContentLength > maxBytes {
+		return "", fmt.Errorf("verification bundle size %d exceeds maximum allowed %d bytes", resp.ContentLength, maxBytes)
+	}
+
+	if destDir != "" {
+		if err := os.MkdirAll(destDir, 0o755); err != nil {
+			return "", fmt.Errorf("creating bundle temp dir %s: %w", destDir, err)
+		}
+	}
+	tmpFile, err := os.CreateTemp(destDir, "verify-bundle-*.bundle")
+	if err != nil {
+		return "", fmt.Errorf("creating temp bundle file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	written, copyErr := io.Copy(tmpFile, io.LimitReader(resp.Body, maxBytes+1))
+	closeErr := tmpFile.Close()
+	if copyErr != nil {
+		return "", fmt.Errorf("downloading verification bundle: %w", copyErr)
+	}
+	if closeErr != nil {
+		return "", fmt.Errorf("closing temp bundle file: %w", closeErr)
+	}
+	if written > maxBytes {
+		return "", fmt.Errorf("verification bundle exceeds maximum allowed %d bytes", maxBytes)
+	}
+	if written == 0 {
+		return "", fmt.Errorf("verification bundle download was empty")
+	}
+
+	cleanup = false
+	return tmpPath, nil
+}
+
+// UpdateVerificationStatus reports verification lifecycle transitions and final
+// output to PATCH /nodes/api/v1/verifications/:id.
+func (c *Client) UpdateVerificationStatus(ctx context.Context, verificationID int64, req VerificationUpdateRequest) (*VerificationUpdateResponse, error) {
+	path := fmt.Sprintf("/nodes/api/v1/verifications/%d", verificationID)
+	var out VerificationUpdateResponse
 	status, err := c.doJSON(ctx, http.MethodPatch, path, req, &out)
 	if err != nil {
 		return nil, err
