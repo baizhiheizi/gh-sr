@@ -25,6 +25,7 @@ type Options struct {
 	Config            *Config
 	Client            ControlPlane
 	Executor          JobExecutor
+	Verifier          VerificationExecutor
 	Cache             *RunnerCache
 	Metrics           MetricsCollector
 	Logger            *slog.Logger
@@ -35,12 +36,14 @@ type Options struct {
 	UpdateBaseRetry   time.Duration
 }
 
-// Agent runs the outbound heartbeat, JIT lease polling, slot concurrency
-// management, exponential backoff, and graceful draining loop.
+// Agent runs the outbound heartbeat, JIT lease polling, opt-in remote
+// verification polling, slot concurrency management, exponential backoff, and
+// graceful draining loop.
 type Agent struct {
 	cfg               *Config
 	client            ControlPlane
 	executor          JobExecutor
+	verifier          VerificationExecutor
 	cache             *RunnerCache
 	metrics           MetricsCollector
 	logger            *slog.Logger
@@ -81,6 +84,10 @@ func New(opts Options) (*Agent, error) {
 	executor := opts.Executor
 	if executor == nil {
 		executor = NewJITExecutor(opts.Config, cache, logger)
+	}
+	verifier := opts.Verifier
+	if verifier == nil {
+		verifier = NewVerificationRunner(opts.Config, opts.Client, logger)
 	}
 	metricsFn := opts.Metrics
 	if metricsFn == nil {
@@ -123,6 +130,7 @@ func New(opts Options) (*Agent, error) {
 		cfg:               opts.Config,
 		client:            opts.Client,
 		executor:          executor,
+		verifier:          verifier,
 		cache:             cache,
 		metrics:           metricsFn,
 		logger:            logger,
@@ -169,6 +177,7 @@ func (a *Agent) RunWithJobContext(ctx, jobCtx context.Context) error {
 		"labels", a.cfg.Labels,
 		"max_slots", a.cfg.MaxSlots,
 		"gui_session", initialMetrics.GUISession,
+		"verify_enabled", a.cfg.Verify.Enabled,
 		"agent_version", a.agentVersion,
 	)
 
@@ -217,7 +226,7 @@ func (a *Agent) RunWithJobContext(ctx, jobCtx context.Context) error {
 
 	active := a.ActiveSlots()
 	if active > 0 {
-		a.logger.Info("draining in-flight JIT jobs before exit", "active_slots", active)
+		a.logger.Info("draining in-flight jobs before exit", "active_slots", active)
 	}
 	a.wg.Wait()
 
@@ -331,7 +340,7 @@ func (a *Agent) prefetchRunnerVersion(ctx context.Context, version string) {
 
 func (a *Agent) pollLeases(ctx, jobCtx context.Context) {
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !a.isOnline() {
 			return
 		}
 		avail := a.availableSlots()
@@ -345,29 +354,68 @@ func (a *Agent) pollLeases(ctx, jobCtx context.Context) {
 			}
 			return
 		}
-		if lease == nil {
-			// 204 No Content: control plane has no matching queued job.
+		if lease != nil {
+			slotIdx, ok := a.reserveSlot(lease.SlotIndex)
+			if !ok {
+				// Defensive guard: never exceed max_slots even if server raced.
+				a.logger.Warn("received lease while all slots occupied; rejecting", "lease_id", lease.LeaseID)
+				errMsg := "node has no free execution slots"
+				a.reportLeaseUpdate(lease.LeaseID, LeaseUpdateRequest{
+					Status: "failed",
+					Error:  &errMsg,
+				})
+				return
+			}
+
+			a.mu.Lock()
+			targetVer := a.targetRunnerVersion
+			a.mu.Unlock()
+
+			a.wg.Add(1)
+			go a.runLease(jobCtx, slotIdx, lease, targetVer)
+			continue
+		}
+
+		// AcquireLease returned 204 No Content (no queued GitHub CI/Release jobs).
+		// Only now — when verify is enabled, not draining, and slots remain free —
+		// poll for a remote verification lease so CI/Release jobs always preempt.
+		if !a.cfg.Verify.Enabled || ctx.Err() != nil || !a.isOnline() {
+			return
+		}
+		presets := a.cfg.Verify.SupportedPresets()
+		if len(presets) == 0 {
+			return
+		}
+		avail = a.availableSlots()
+		if avail <= 0 {
+			return
+		}
+		vlease, err := a.client.RequestVerificationLease(ctx, avail, presets)
+		if err != nil {
+			if ctx.Err() == nil {
+				a.logger.Warn("verification lease poll failed", "err", err)
+			}
+			return
+		}
+		if vlease == nil {
+			// 204 No Content: control plane has no matching queued verification.
 			return
 		}
 
-		slotIdx, ok := a.reserveSlot(lease.SlotIndex)
+		slotIdx, ok := a.reserveSlot(0)
 		if !ok {
-			// Defensive guard: never exceed max_slots even if server raced.
-			a.logger.Warn("received lease while all slots occupied; rejecting", "lease_id", lease.LeaseID)
+			a.logger.Warn("received verification lease while all slots occupied; rejecting",
+				"verification_id", vlease.VerificationID)
 			errMsg := "node has no free execution slots"
-			a.reportLeaseUpdate(lease.LeaseID, LeaseUpdateRequest{
+			a.reportVerificationUpdate(vlease.VerificationID, VerificationUpdateRequest{
 				Status: "failed",
 				Error:  &errMsg,
 			})
 			return
 		}
 
-		a.mu.Lock()
-		targetVer := a.targetRunnerVersion
-		a.mu.Unlock()
-
 		a.wg.Add(1)
-		go a.runLease(jobCtx, slotIdx, lease, targetVer)
+		go a.runVerification(jobCtx, slotIdx, vlease)
 	}
 }
 
@@ -456,6 +504,93 @@ func (a *Agent) runLease(jobCtx context.Context, slotIndex int, lease *Lease, ta
 		"exit_code", exitCode,
 	)
 	a.reportLeaseUpdate(lease.LeaseID, update)
+}
+
+func (a *Agent) runVerification(jobCtx context.Context, slotIndex int, lease *VerificationLease) {
+	defer a.wg.Done()
+	defer a.releaseSlot(slotIndex)
+
+	a.logger.Info("starting remote verification",
+		"verification_id", lease.VerificationID,
+		"repo_key", lease.RepoKey,
+		"repo_name", lease.RepoName,
+		"preset", lease.Preset,
+		"slot", slotIndex,
+	)
+
+	a.reportVerificationUpdate(lease.VerificationID, VerificationUpdateRequest{
+		Status: "running",
+		Error:  nil,
+	})
+
+	res := a.verifier.ExecuteVerification(jobCtx, slotIndex, lease)
+
+	exitCode := res.ExitCode
+	durationSec := res.DurationSeconds
+	outputTail := res.OutputTail
+	update := VerificationUpdateRequest{
+		ExitCode:        &exitCode,
+		DurationSeconds: &durationSec,
+		OutputTail:      &outputTail,
+	}
+
+	switch {
+	case res.Cancelled || jobCtx.Err() != nil:
+		update.Status = "cancelled"
+		msg := "verification cancelled by agent shutdown"
+		if res.Err != nil {
+			msg = res.Err.Error()
+		}
+		update.Error = &msg
+	case res.TimedOut:
+		update.Status = "timed_out"
+		msg := "verification timed out"
+		if res.Err != nil {
+			msg = res.Err.Error()
+		}
+		update.Error = &msg
+	case res.Err == nil && res.ExitCode == 0:
+		update.Status = "completed"
+		update.Error = nil
+	default:
+		update.Status = "failed"
+		msg := fmt.Sprintf("verification exited with code %d", res.ExitCode)
+		if res.Err != nil {
+			msg = res.Err.Error()
+		}
+		update.Error = &msg
+	}
+
+	a.logger.Info("finished remote verification",
+		"verification_id", lease.VerificationID,
+		"repo_name", lease.RepoName,
+		"preset", lease.Preset,
+		"slot", slotIndex,
+		"status", update.Status,
+		"exit_code", exitCode,
+		"duration_seconds", durationSec,
+	)
+	a.reportVerificationUpdate(lease.VerificationID, update)
+}
+
+func (a *Agent) reportVerificationUpdate(verificationID int64, req VerificationUpdateRequest) {
+	for attempt := 1; attempt <= a.updateMaxAttempts; attempt++ {
+		callCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, err := a.client.UpdateVerificationStatus(callCtx, verificationID, req)
+		cancel()
+		if err == nil {
+			return
+		}
+		if IsAuthError(err) || attempt == a.updateMaxAttempts {
+			a.logger.Error("failed to report verification status",
+				"verification_id", verificationID, "status", req.Status, "attempt", attempt, "err", err)
+			return
+		}
+		delay := computeBackoff(a.updateBaseRetry, a.maxBackoff, attempt)
+		a.logger.Warn("verification status update failed; retrying",
+			"verification_id", verificationID, "status", req.Status, "attempt", attempt, "retry_in", delay, "err", err)
+		time.Sleep(delay)
+	}
 }
 
 func (a *Agent) reportLeaseUpdate(leaseID int64, req LeaseUpdateRequest) {
